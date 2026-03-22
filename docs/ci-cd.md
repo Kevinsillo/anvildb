@@ -67,13 +67,15 @@ That's it. The workflow automatically:
 
 ### Target Platforms
 
-| Target | OS | Artifact |
-|--------|-----|----------|
-| `x86_64-unknown-linux-gnu` | Ubuntu | `libanvildb.so` |
-| `aarch64-unknown-linux-gnu` | Ubuntu (cross) | `libanvildb.so` |
-| `x86_64-apple-darwin` | macOS 13 | `libanvildb.dylib` |
-| `aarch64-apple-darwin` | macOS 14 (Apple Silicon) | `libanvildb.dylib` |
-| `x86_64-pc-windows-msvc` | Windows | `anvildb.dll` |
+Each release archive contains two artifacts: the FFI library and the `anvildb-server` binary (used as fallback when `ext-ffi` is unavailable).
+
+| Target | OS | Library | Binary |
+|--------|-----|----------|--------|
+| `x86_64-unknown-linux-gnu` | Ubuntu | `libanvildb.so` | `anvildb-server` |
+| `aarch64-unknown-linux-gnu` | Ubuntu (cross) | `libanvildb.so` | `anvildb-server` |
+| `x86_64-apple-darwin` | macOS 15 | `libanvildb.dylib` | `anvildb-server` |
+| `aarch64-apple-darwin` | macOS 14 (Apple Silicon) | `libanvildb.dylib` | `anvildb-server` |
+| `x86_64-pc-windows-msvc` | Windows | `anvildb.dll` | `anvildb-server.exe` |
 
 ### Cross-compilation notes
 

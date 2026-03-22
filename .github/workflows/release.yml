@@ -64,6 +64,7 @@ jobs:
         run: |
           mkdir -p dist/${{ matrix.dir }}
           cp target/${{ matrix.target }}/release/${{ matrix.artifact }} dist/${{ matrix.dir }}/
+          cp target/${{ matrix.target }}/release/anvildb-server dist/${{ matrix.dir }}/
           tar -czf anvildb-${{ matrix.dir }}.tar.gz -C dist ${{ matrix.dir }}
 
       - name: Package artifact (Windows)
@@ -72,6 +73,7 @@ jobs:
         run: |
           mkdir -p dist/${{ matrix.dir }}
           cp target/${{ matrix.target }}/release/${{ matrix.artifact }} dist/${{ matrix.dir }}/
+          cp target/${{ matrix.target }}/release/anvildb-server.exe dist/${{ matrix.dir }}/
           tar -czf anvildb-${{ matrix.dir }}.tar.gz -C dist ${{ matrix.dir }}
 
       - name: Upload artifact

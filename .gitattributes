@@ -26,3 +26,5 @@ CONTRIBUTING.md      export-ignore
 *.so    binary
 *.dylib binary
 *.dll   binary
+anvildb-server     binary
+anvildb-server.exe binary

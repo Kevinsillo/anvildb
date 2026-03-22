@@ -3,7 +3,7 @@ mod cache;
 mod collection;
 pub mod engine;
 pub mod error;
-mod ffi;
+pub mod ffi;
 mod index;
 mod query;
 mod storage;

@@ -6,7 +6,7 @@
 
 ## Core
 
-- [Architecture](architecture.md) — FFI boundary, storage, write buffer, compression, encryption, joins, indexes
+- [Architecture](architecture.md) — Driver system (FFI + Process), storage, write buffer, compression, encryption, joins, indexes
 - [C API Reference](c-api.md) — All `extern "C"` functions, parameters, return values
 - [Error Codes](error-codes.md) — Numeric error codes and warning system
 

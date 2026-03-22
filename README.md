@@ -40,7 +40,7 @@ The goal was to have something fast for scaffolding projects and prototyping ide
 
 ## Wrappers
 
-The core exposes a C API (`anvildb.h`) — any language with FFI support can integrate.
+The core exposes a C API (`anvildb.h`) and a JSON-over-pipes protocol (`anvildb-server`) — any language can integrate via FFI or subprocess.
 
 | Language | Package | Status |
 |----------|---------|--------|
@@ -55,9 +55,11 @@ Application
     |
     v
 Language Wrapper (PHP, Python, etc.)
-    | JSON strings + opaque handle
-    v
-Rust Core Engine (libanvildb.so)
+    |                          |
+    | FFI (direct, fastest)    | Process (no extensions needed)
+    | JSON strings + handle    | JSON lines over stdin/stdout
+    v                          v
+Rust Core Engine           anvildb-server
     |  - Write Buffer (dirty tracking + batched flush)
     |  - LRU Cache (auto-invalidated)
     |  - In-memory Indexes (Hash / Unique / Range)

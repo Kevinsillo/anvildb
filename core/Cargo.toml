@@ -8,6 +8,10 @@ description = "Core engine for AnvilDB — high-performance JSON file-based stor
 name = "anvildb"
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "anvildb-server"
+path = "src/bin/server.rs"
+
 [features]
 default = []
 debug-logs = ["env_logger"]

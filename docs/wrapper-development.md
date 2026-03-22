@@ -6,12 +6,27 @@ How to create an AnvilDB wrapper for a new programming language. The core engine
 
 ## What a Wrapper Does
 
+A wrapper can use either of two communication modes:
+
+### Option A: FFI (recommended for performance)
+
 1. **Loads** the native shared library (`libanvildb.so` / `.dylib` / `.dll`)
 2. **Calls** the C functions (see [C API Reference](c-api.md))
-3. **Exposes** an idiomatic API in the target language
-4. **Handles** memory management (freeing Rust-allocated strings via `anvildb_free_string`)
+3. **Handles** memory management (freeing Rust-allocated strings via `anvildb_free_string`)
 
-The wrapper does NOT need to understand Rust internals — only the C API contract.
+### Option B: Process (recommended for zero-dependency wrappers)
+
+1. **Spawns** the `anvildb-server` binary as a long-running subprocess
+2. **Sends** commands as JSON lines to stdin
+3. **Reads** responses as JSON lines from stdout
+
+This mode requires no FFI support in the target language — just the ability to run a process and read/write its pipes.
+
+Both options expose the same functionality. The wrapper should:
+- **Expose** an idiomatic API in the target language
+- **Auto-detect** which mode is available (prefer FFI, fall back to process)
+
+The wrapper does NOT need to understand Rust internals — only the C API or JSON protocol contract.
 
 ## Naming Conventions
 
@@ -36,23 +51,23 @@ Every wrapper MUST expose:
 - [ ] Error handling (codes + messages)
 - [ ] Automatic string cleanup (`anvildb_free_string`)
 
-## Library Detection
+## Library / Binary Detection
 
-The wrapper should look for the native library in this order:
+The wrapper should look for the native artifacts in this order:
 
-1. **Environment variable** `ANVILDB_LIB_PATH` (explicit path)
+1. **Environment variable** `ANVILDB_LIB_PATH` / `ANVILDB_BIN_PATH` (explicit paths)
 2. **Build output** `target/release/` or `target/debug/` (development)
-3. **Bundled binary** `lib/<platform>/` (distributed package)
+3. **Bundled artifact** `lib/<platform>/` (distributed package)
 
 Platform map:
 
-| Platform | Library |
-|----------|---------|
-| `x86_64-linux` | `libanvildb.so` |
-| `aarch64-linux` | `libanvildb.so` |
-| `x86_64-darwin` | `libanvildb.dylib` |
-| `aarch64-darwin` | `libanvildb.dylib` |
-| `x86_64-windows` | `anvildb.dll` |
+| Platform | Library | Binary |
+|----------|---------|--------|
+| `x86_64-linux` | `libanvildb.so` | `anvildb-server` |
+| `aarch64-linux` | `libanvildb.so` | `anvildb-server` |
+| `x86_64-darwin` | `libanvildb.dylib` | `anvildb-server` |
+| `aarch64-darwin` | `libanvildb.dylib` | `anvildb-server` |
+| `x86_64-windows` | `anvildb.dll` | `anvildb-server.exe` |
 
 ## Minimum Tests
 
@@ -108,3 +123,58 @@ class AnvilDb:
 ```
 
 A production wrapper should define proper `argtypes`/`restype` for all functions and handle all error cases.
+
+## Process Protocol Reference
+
+For wrappers using the process driver (`anvildb-server`), here is the JSON protocol:
+
+### Request format
+
+One JSON object per line on stdin:
+
+```json
+{"cmd": "<command>", "params": { ... }}
+```
+
+### Response format
+
+One JSON object per line on stdout:
+
+```json
+{"ok": true, "data": <result>, "warnings": ["..."]}
+{"ok": false, "error": "<message>", "error_code": 1200, "warnings": []}
+```
+
+### Commands
+
+| Command | Params | Response `data` |
+|---------|--------|-----------------|
+| `open` | `path`, `encryption_key?` | `null` |
+| `close` / `shutdown` | — | `null` |
+| `create_collection` | `name` | `null` |
+| `drop_collection` | `name` | `null` |
+| `list_collections` | — | `["col1", ...]` |
+| `insert` | `collection`, `document` (JSON string) | `{...doc with id...}` |
+| `find_by_id` | `collection`, `id` | `{...doc...}` or `null` |
+| `update` | `collection`, `id`, `document` (JSON string) | `null` |
+| `delete` | `collection`, `id` | `null` |
+| `bulk_insert` | `collection`, `documents` (JSON string) | `[...docs...]` |
+| `query` | `spec` (JSON string) | `[...results...]` |
+| `count` | `collection`, `filter?` (JSON string) | `42` |
+| `create_index` | `collection`, `field`, `index_type?` | `null` |
+| `drop_index` | `collection`, `field` | `null` |
+| `set_schema` | `collection`, `schema` (JSON string) | `null` |
+| `flush` | — | `null` |
+| `flush_collection` | `collection` | `null` |
+| `configure_buffer` | `max_docs`, `flush_interval_secs` | `null` |
+| `encrypt` | `encryption_key` | `null` |
+| `decrypt` | `encryption_key` | `null` |
+| `clear_cache` | — | `null` |
+
+### Notes
+
+- `open` must be the first command after spawning the process
+- `document`, `documents`, `spec`, `schema`, and `filter` params are JSON strings (double-encoded)
+- The process exits after `close`, `shutdown`, or stdin EOF
+- Logs go to stderr, responses only to stdout
+- Always flush stdout after writing a command; the server flushes stdout after each response

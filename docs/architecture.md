@@ -2,20 +2,60 @@
 
 [< Back to index](index.md)
 
-## FFI Boundary
+## Communication Modes
 
-PHP and Rust communicate through a C-compatible API defined in `wrappers/php/src/FFI/anvildb.h`. The Rust side exposes `extern "C"` functions in `core/src/ffi.rs`.
+The PHP wrapper supports two communication modes with the Rust core, selected automatically:
 
-Data crosses the boundary as:
+### FFI Driver (default)
+
+Direct in-process calls via PHP's FFI extension. Data crosses the boundary as:
 - **JSON strings** for documents and query results
 - **Opaque pointer** (`void*`) for the engine handle
 - **`int32_t`/`int64_t`** for status codes and counts
 
-See the full function list in the [C API Reference](c-api.md).
+The C API is defined in `wrappers/php/src/FFI/anvildb.h`, with Rust implementations in `core/src/ffi.rs`. See the full function list in the [C API Reference](c-api.md).
+
+### Process Driver (fallback)
+
+When `ext-ffi` is not available, the wrapper spawns `anvildb-server` as a long-running subprocess and communicates via stdin/stdout using a JSON line-delimited protocol:
+
+```
+PHP (ProcessDriver)          anvildb-server
+     │                            │
+     │── {"cmd":"insert",...}\n ──>│
+     │<── {"ok":true,"data":...}──│
+     │                            │
+```
+
+Each command is a single JSON line on stdin; each response is a single JSON line on stdout. The process stays alive for the lifetime of the `AnvilDb` instance and is terminated on `close()`/`shutdown()` or `__destruct()`.
+
+### Driver Selection
+
+`DriverFactory` selects the driver automatically:
+
+1. If env var `ANVILDB_DRIVER=ffi` or `process` → use that driver explicitly
+2. If `ext-ffi` is loaded → `FFIDriver`
+3. Otherwise → `ProcessDriver`
+
+### Driver Architecture
+
+```
+AnvilDb / Collection / QueryBuilder
+              │
+        DriverInterface
+          /        \
+    FFIDriver    ProcessDriver
+        │              │
+    Bridge.php    anvildb-server (stdin/stdout)
+        │              │
+    libanvildb.so   Rust Engine
+```
 
 ## Memory Management
 
-Rust-allocated strings returned to PHP must be freed with `anvildb_free_string()`. The PHP `Bridge.php` handles this automatically. On PHP 8.4+, FFI may return native PHP strings instead of `CData` pointers — the wrapper handles both cases.
+In FFI mode, Rust-allocated strings returned to PHP must be freed with `anvildb_free_string()`. The `FFIDriver` handles this automatically. On PHP 8.4+, FFI may return native PHP strings instead of `CData` pointers — the driver handles both cases.
+
+In Process mode, memory management is handled entirely by the server process — no manual cleanup needed on the PHP side.
 
 ## Engine Lifecycle
 
