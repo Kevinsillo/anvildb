@@ -194,7 +194,7 @@ impl Collection {
     }
 
     /// Rebuild all indexes from current documents.
-    fn rebuild_all_indexes(&mut self) -> DbResult<()> {
+    pub fn rebuild_all_indexes(&mut self) -> DbResult<()> {
         for (_, idx) in &mut self.hash_indexes {
             idx.rebuild(&self.documents);
         }

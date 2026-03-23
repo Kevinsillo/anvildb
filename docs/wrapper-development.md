@@ -41,6 +41,7 @@ Every wrapper MUST expose:
 - [ ] Open / close / shutdown
 - [ ] Create / drop / list collections
 - [ ] Insert / find / update / delete / bulk insert
+- [ ] Bulk mutations (update_where / delete_where)
 - [ ] Query with filters, sorting, limit, offset
 - [ ] Joins (inner, left)
 - [ ] Count (with optional filter)
@@ -159,6 +160,8 @@ One JSON object per line on stdout:
 | `update` | `collection`, `id`, `document` (JSON string) | `null` |
 | `delete` | `collection`, `id` | `null` |
 | `bulk_insert` | `collection`, `documents` (JSON string) | `[...docs...]` |
+| `update_where` | `collection`, `filter` (JSON string), `document` (JSON string) | `5` (affected count) |
+| `delete_where` | `collection`, `filter` (JSON string) | `3` (deleted count) |
 | `query` | `spec` (JSON string) | `[...results...]` |
 | `count` | `collection`, `filter?` (JSON string) | `42` |
 | `create_index` | `collection`, `field`, `index_type?` | `null` |

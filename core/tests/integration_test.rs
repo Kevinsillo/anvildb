@@ -1327,3 +1327,169 @@ fn test_range_index_drop() {
 
     cleanup(&path);
 }
+
+// ---------------------------------------------------------------------------
+// update_where / delete_where
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_update_where_basic() {
+    let path = temp_dir("update_where");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("users").unwrap();
+
+    engine.insert("users", r#"{"id":"1","name":"Alice","status":"active"}"#).unwrap();
+    engine.insert("users", r#"{"id":"2","name":"Bob","status":"active"}"#).unwrap();
+    engine.insert("users", r#"{"id":"3","name":"Carol","status":"inactive"}"#).unwrap();
+
+    let affected = engine.update_where(
+        "users",
+        r#"[{"field":"status","op":"=","value":"active"}]"#,
+        r#"{"status":"premium"}"#,
+    ).unwrap();
+
+    assert_eq!(affected, 2);
+
+    let alice = engine.find_by_id("users", "1").unwrap();
+    assert_eq!(alice["status"], "premium");
+    assert_eq!(alice["name"], "Alice");
+
+    let bob = engine.find_by_id("users", "2").unwrap();
+    assert_eq!(bob["status"], "premium");
+
+    let carol = engine.find_by_id("users", "3").unwrap();
+    assert_eq!(carol["status"], "inactive");
+
+    cleanup(&path);
+}
+
+#[test]
+fn test_update_where_no_matches() {
+    let path = temp_dir("update_where_empty");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("users").unwrap();
+    engine.insert("users", r#"{"id":"1","name":"Alice","status":"active"}"#).unwrap();
+
+    let affected = engine.update_where(
+        "users",
+        r#"[{"field":"status","op":"=","value":"banned"}]"#,
+        r#"{"status":"unbanned"}"#,
+    ).unwrap();
+
+    assert_eq!(affected, 0);
+    cleanup(&path);
+}
+
+#[test]
+fn test_update_where_preserves_id() {
+    let path = temp_dir("update_where_id");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("items").unwrap();
+    engine.insert("items", r#"{"id":"abc","val":10}"#).unwrap();
+
+    engine.update_where(
+        "items",
+        r#"[{"field":"val","op":"=","value":10}]"#,
+        r#"{"id":"HACKED","val":20}"#,
+    ).unwrap();
+
+    let doc = engine.find_by_id("items", "abc").unwrap();
+    assert_eq!(doc["id"], "abc");
+    assert_eq!(doc["val"], 20);
+    cleanup(&path);
+}
+
+#[test]
+fn test_update_where_requires_filter() {
+    let path = temp_dir("update_where_nofilter");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("items").unwrap();
+
+    let result = engine.update_where("items", "[]", r#"{"val":1}"#);
+    assert!(result.is_err());
+    cleanup(&path);
+}
+
+#[test]
+fn test_delete_where_basic() {
+    let path = temp_dir("delete_where");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("logs").unwrap();
+
+    engine.insert("logs", r#"{"id":"1","level":"info","msg":"ok"}"#).unwrap();
+    engine.insert("logs", r#"{"id":"2","level":"error","msg":"fail"}"#).unwrap();
+    engine.insert("logs", r#"{"id":"3","level":"error","msg":"crash"}"#).unwrap();
+    engine.insert("logs", r#"{"id":"4","level":"info","msg":"done"}"#).unwrap();
+
+    let deleted = engine.delete_where(
+        "logs",
+        r#"[{"field":"level","op":"=","value":"error"}]"#,
+    ).unwrap();
+
+    assert_eq!(deleted, 2);
+    assert_eq!(engine.count("logs", "").unwrap(), 2);
+    assert!(engine.find_by_id("logs", "1").is_ok());
+    assert!(engine.find_by_id("logs", "4").is_ok());
+    assert!(engine.find_by_id("logs", "2").is_err());
+    assert!(engine.find_by_id("logs", "3").is_err());
+
+    cleanup(&path);
+}
+
+#[test]
+fn test_delete_where_no_matches() {
+    let path = temp_dir("delete_where_empty");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("items").unwrap();
+    engine.insert("items", r#"{"id":"1","val":10}"#).unwrap();
+
+    let deleted = engine.delete_where(
+        "items",
+        r#"[{"field":"val","op":">","value":100}]"#,
+    ).unwrap();
+
+    assert_eq!(deleted, 0);
+    assert_eq!(engine.count("items", "").unwrap(), 1);
+    cleanup(&path);
+}
+
+#[test]
+fn test_delete_where_requires_filter() {
+    let path = temp_dir("delete_where_nofilter");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("items").unwrap();
+
+    let result = engine.delete_where("items", "[]");
+    assert!(result.is_err());
+    cleanup(&path);
+}
+
+#[test]
+fn test_update_where_with_schema_validation() {
+    let path = temp_dir("update_where_schema");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("typed").unwrap();
+    engine.set_schema("typed", r#"{"name":"string","age":"int"}"#).unwrap();
+
+    engine.insert("typed", r#"{"id":"1","name":"Alice","age":25}"#).unwrap();
+    engine.insert("typed", r#"{"id":"2","name":"Bob","age":30}"#).unwrap();
+
+    let affected = engine.update_where(
+        "typed",
+        r#"[{"field":"name","op":"=","value":"Alice"}]"#,
+        r#"{"age":26}"#,
+    ).unwrap();
+    assert_eq!(affected, 1);
+
+    let result = engine.update_where(
+        "typed",
+        r#"[{"field":"name","op":"=","value":"Bob"}]"#,
+        r#"{"age":"not_a_number"}"#,
+    );
+    assert!(result.is_err());
+
+    let bob = engine.find_by_id("typed", "2").unwrap();
+    assert_eq!(bob["age"], 30);
+
+    cleanup(&path);
+}

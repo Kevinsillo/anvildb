@@ -102,6 +102,8 @@ fn dispatch(engine: &mut Option<Engine>, req: &Request) -> Response {
         "bulk_insert" => with_engine(engine, |eng| cmd_bulk_insert(eng, &req.params)),
         "query" => with_engine(engine, |eng| cmd_query(eng, &req.params)),
         "count" => with_engine(engine, |eng| cmd_count(eng, &req.params)),
+        "update_where" => with_engine(engine, |eng| cmd_update_where(eng, &req.params)),
+        "delete_where" => with_engine(engine, |eng| cmd_delete_where(eng, &req.params)),
         "create_index" => with_engine(engine, |eng| cmd_create_index(eng, &req.params)),
         "drop_index" => with_engine(engine, |eng| cmd_drop_index(eng, &req.params)),
         "set_schema" => with_engine(engine, |eng| cmd_set_schema(eng, &req.params)),
@@ -307,6 +309,42 @@ fn cmd_count(eng: &Engine, params: &Value) -> Response {
     let filter = param_str_opt(params, "filter").unwrap_or("");
 
     match eng.count(collection, filter) {
+        Ok(n) => Response::ok(Value::Number(n.into()), drain_warnings(eng)),
+        Err(e) => Response::err(e.to_string(), e.code(), drain_warnings(eng)),
+    }
+}
+
+fn cmd_update_where(eng: &Engine, params: &Value) -> Response {
+    let collection = match param_str(params, "collection") {
+        Ok(c) => c,
+        Err(e) => return Response::err(e, -1, vec![]),
+    };
+    let filter = match param_str(params, "filter") {
+        Ok(f) => f,
+        Err(e) => return Response::err(e, -1, vec![]),
+    };
+    let document = match param_str(params, "document") {
+        Ok(d) => d,
+        Err(e) => return Response::err(e, -1, vec![]),
+    };
+
+    match eng.update_where(collection, filter, document) {
+        Ok(n) => Response::ok(Value::Number(n.into()), drain_warnings(eng)),
+        Err(e) => Response::err(e.to_string(), e.code(), drain_warnings(eng)),
+    }
+}
+
+fn cmd_delete_where(eng: &Engine, params: &Value) -> Response {
+    let collection = match param_str(params, "collection") {
+        Ok(c) => c,
+        Err(e) => return Response::err(e, -1, vec![]),
+    };
+    let filter = match param_str(params, "filter") {
+        Ok(f) => f,
+        Err(e) => return Response::err(e, -1, vec![]),
+    };
+
+    match eng.delete_where(collection, filter) {
         Ok(n) => Response::ok(Value::Number(n.into()), drain_warnings(eng)),
         Err(e) => Response::err(e.to_string(), e.code(), drain_warnings(eng)),
     }

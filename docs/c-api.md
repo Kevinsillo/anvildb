@@ -60,6 +60,23 @@ int32_t anvildb_delete(AnvilDbHandle handle, const char* collection, const char*
 const char* anvildb_bulk_insert(AnvilDbHandle handle, const char* collection, const char* json_docs);
 ```
 
+## Bulk Mutations
+
+```c
+// Update all documents matching a filter. json_filter is a JSON array of filter objects.
+// json_doc contains the fields to merge into each matching document (id is preserved).
+// Returns the number of documents updated, or -1 on error.
+// Requires at least one filter (empty filters are rejected to prevent accidental mass updates).
+int64_t anvildb_update_where(AnvilDbHandle handle, const char* collection, const char* json_filter, const char* json_doc);
+
+// Delete all documents matching a filter. json_filter is a JSON array of filter objects.
+// Returns the number of documents deleted, or -1 on error.
+// Requires at least one filter (empty filters are rejected to prevent accidental mass deletes).
+int64_t anvildb_delete_where(AnvilDbHandle handle, const char* collection, const char* json_filter);
+```
+
+**Note:** Unlike `anvildb_update` which replaces the entire document, `anvildb_update_where` performs a **merge** — only the fields specified in `json_doc` are changed, all other fields (including `id`) are preserved.
+
 ## Queries
 
 ```c

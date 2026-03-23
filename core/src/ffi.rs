@@ -356,6 +356,86 @@ pub unsafe extern "C" fn anvildb_bulk_insert(
 }
 
 // ---------------------------------------------------------------------------
+// Bulk mutations
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn anvildb_update_where(
+    handle: AnvilDbHandle,
+    collection: *const c_char,
+    json_filter: *const c_char,
+    json_doc: *const c_char,
+) -> i64 {
+    let eng = match handle.as_ref() {
+        Some(e) => e,
+        None => return -1,
+    };
+    let collection = match cstr_to_str(collection) {
+        Some(s) => s,
+        None => {
+            eng.set_error("Invalid collection name".into());
+            return -1;
+        }
+    };
+    let filter = match cstr_to_str(json_filter) {
+        Some(s) => s,
+        None => {
+            eng.set_error("Invalid filter JSON".into());
+            return -1;
+        }
+    };
+    let doc = match cstr_to_str(json_doc) {
+        Some(s) => s,
+        None => {
+            eng.set_error("Invalid document JSON".into());
+            return -1;
+        }
+    };
+
+    match eng.update_where(collection, filter, doc) {
+        Ok(n) => n,
+        Err(e) => {
+            eng.set_error_from(&e);
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn anvildb_delete_where(
+    handle: AnvilDbHandle,
+    collection: *const c_char,
+    json_filter: *const c_char,
+) -> i64 {
+    let eng = match handle.as_ref() {
+        Some(e) => e,
+        None => return -1,
+    };
+    let collection = match cstr_to_str(collection) {
+        Some(s) => s,
+        None => {
+            eng.set_error("Invalid collection name".into());
+            return -1;
+        }
+    };
+    let filter = match cstr_to_str(json_filter) {
+        Some(s) => s,
+        None => {
+            eng.set_error("Invalid filter JSON".into());
+            return -1;
+        }
+    };
+
+    match eng.delete_where(collection, filter) {
+        Ok(n) => n,
+        Err(e) => {
+            eng.set_error_from(&e);
+            -1
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Queries
 // ---------------------------------------------------------------------------
 

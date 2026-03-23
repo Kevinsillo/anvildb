@@ -595,6 +595,122 @@ impl Engine {
         Ok(())
     }
 
+    /// Update all documents matching filters. Merges new fields into existing documents.
+    /// Returns the number of documents updated.
+    pub fn update_where(&self, collection: &str, filter_json: &str, doc_json: &str) -> DbResult<i64> {
+        self.ensure_loaded(collection)?;
+
+        let filters = builder::parse_filters(filter_json)?;
+        if filters.is_empty() {
+            return Err(DbError::InvalidQuery("update_where requires at least one filter".into()));
+        }
+
+        let updates: Value = serde_json::from_str(doc_json)?;
+
+        let mut cols = self
+            .collections
+            .write()
+            .map_err(|e| DbError::LockError(e.to_string()))?;
+
+        let col = cols
+            .get_mut(collection)
+            .and_then(|lc| lc.as_loaded_mut())
+            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
+
+        // Collect positions of matching documents
+        let positions: Vec<usize> = col
+            .documents
+            .iter()
+            .enumerate()
+            .filter(|(_, doc)| qe::matches_filters(doc, &filters))
+            .map(|(i, _)| i)
+            .collect();
+
+        let count = positions.len() as i64;
+
+        if count == 0 {
+            return Ok(0);
+        }
+
+        // Build merged documents and validate before applying
+        let mut merged_docs: Vec<(usize, Value)> = Vec::with_capacity(positions.len());
+        for &pos in &positions {
+            let existing = &col.documents[pos];
+            let mut merged = existing.clone();
+            if let (Some(base), Some(patch)) = (merged.as_object_mut(), updates.as_object()) {
+                for (k, v) in patch {
+                    if k != "id" {
+                        base.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+
+            // Validate schema
+            if let Some(ref schema) = col.schema {
+                schema.validate(&merged)?;
+            }
+
+            // Check unique indexes
+            for (_, idx) in &col.unique_indexes {
+                if let Some(val) = merged.get(&idx.field) {
+                    idx.check_unique_except(val, pos)?;
+                }
+            }
+
+            merged_docs.push((pos, merged));
+        }
+
+        // Apply all updates
+        for (pos, doc) in merged_docs {
+            col.documents[pos] = doc;
+        }
+
+        // Rebuild indexes once
+        col.rebuild_all_indexes()?;
+
+        self.buffer.mark_dirty(collection, count as usize);
+        drop(cols);
+        self.invalidate_cache(collection);
+
+        Ok(count)
+    }
+
+    /// Delete all documents matching filters.
+    /// Returns the number of documents deleted.
+    pub fn delete_where(&self, collection: &str, filter_json: &str) -> DbResult<i64> {
+        self.ensure_loaded(collection)?;
+
+        let filters = builder::parse_filters(filter_json)?;
+        if filters.is_empty() {
+            return Err(DbError::InvalidQuery("delete_where requires at least one filter".into()));
+        }
+
+        let mut cols = self
+            .collections
+            .write()
+            .map_err(|e| DbError::LockError(e.to_string()))?;
+
+        let col = cols
+            .get_mut(collection)
+            .and_then(|lc| lc.as_loaded_mut())
+            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
+
+        let before = col.documents.len();
+        col.documents.retain(|doc| !qe::matches_filters(doc, &filters));
+        let after = col.documents.len();
+        let count = (before - after) as i64;
+
+        if count > 0 {
+            col.rebuild_all_indexes()?;
+            self.buffer.mark_dirty(collection, count as usize);
+        }
+
+        drop(cols);
+        self.invalidate_cache(collection);
+
+        Ok(count)
+    }
+
     /// Execute a query (with optional joins).
     pub fn query(&self, query_json: &str) -> DbResult<Vec<Value>> {
         let spec = QuerySpec::from_json(query_json)?;

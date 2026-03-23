@@ -56,7 +56,7 @@ pub fn count_matching(docs: &[Value], filters: &[Filter]) -> usize {
 }
 
 /// Check if a document matches all filters.
-fn matches_filters(doc: &Value, filters: &[Filter]) -> bool {
+pub fn matches_filters(doc: &Value, filters: &[Filter]) -> bool {
     filters.iter().all(|f| matches_filter(doc, f))
 }
 
