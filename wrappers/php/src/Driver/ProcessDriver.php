@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnvilDb\Driver;
 
-use AnvilDb\Exception\AnvilDbException;
 use AnvilDb\Exception\ProcessException;
 
 /**
@@ -12,7 +11,7 @@ use AnvilDb\Exception\ProcessException;
  *
  * Used as fallback when the FFI extension is not available.
  */
-class ProcessDriver implements DriverInterface
+class ProcessDriver extends AbstractDriver
 {
     /** @var resource|null */
     private $process = null;
@@ -26,8 +25,6 @@ class ProcessDriver implements DriverInterface
     /** @var resource|null stderr pipe (read) */
     private $stderr = null;
 
-    private array $lastWarnings = [];
-
     public function __destruct()
     {
         $this->terminateProcess();
@@ -38,11 +35,7 @@ class ProcessDriver implements DriverInterface
         return 'process';
     }
 
-    // -----------------------------------------------------------------------
-    // Lifecycle
-    // -----------------------------------------------------------------------
-
-    public function open(string $dataPath, ?string $encryptionKey = null): void
+    protected function connect(string $dataPath, ?string $encryptionKey): void
     {
         $binPath = $this->detectBinaryPath();
 
@@ -62,7 +55,7 @@ class ProcessDriver implements DriverInterface
         $this->stdout = $pipes[1];
         $this->stderr = $pipes[2];
 
-        // Set stdout to non-blocking for reads (we'll use fgets which blocks until newline)
+        // stderr is only read after a failure and must not block then; stdout stays blocking
         stream_set_blocking($this->stderr, false);
 
         $params = ['path' => $dataPath];
@@ -70,285 +63,24 @@ class ProcessDriver implements DriverInterface
             $params['encryption_key'] = $encryptionKey;
         }
 
-        $this->send('open', $params);
+        $this->call('open', $params);
     }
 
     public function close(): void
     {
         if ($this->process !== null) {
             try {
-                $this->send('close');
-            } catch (\Throwable $e) {
-                // Process may already be dead
+                $this->call('close');
+            } catch (ProcessException) {
+                // The server is already gone: there is nothing left to close
             }
             $this->terminateProcess();
         }
     }
 
-    public function shutdown(): void
-    {
-        if ($this->process !== null) {
-            try {
-                $this->send('shutdown');
-            } catch (\Throwable $e) {
-                // Process may already be dead
-            }
-            $this->terminateProcess();
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Collections
-    // -----------------------------------------------------------------------
-
-    public function createCollection(string $name): void
-    {
-        $this->send('create_collection', ['name' => $name]);
-    }
-
-    public function dropCollection(string $name): void
-    {
-        $this->send('drop_collection', ['name' => $name]);
-    }
-
-    public function listCollections(): string
-    {
-        $response = $this->send('list_collections');
-
-        return json_encode($response['data'] ?? [], JSON_THROW_ON_ERROR);
-    }
-
-    // -----------------------------------------------------------------------
-    // CRUD
-    // -----------------------------------------------------------------------
-
-    public function insert(string $collection, string $jsonDoc): string
-    {
-        $response = $this->send('insert', [
-            'collection' => $collection,
-            'document' => $jsonDoc,
-        ]);
-
-        return json_encode($response['data'], JSON_THROW_ON_ERROR);
-    }
-
-    public function findById(string $collection, string $id): ?string
-    {
-        $response = $this->send('find_by_id', [
-            'collection' => $collection,
-            'id' => $id,
-        ]);
-
-        if ($response['data'] === null) {
-            return null;
-        }
-
-        return json_encode($response['data'], JSON_THROW_ON_ERROR);
-    }
-
-    public function update(string $collection, string $id, string $jsonDoc): void
-    {
-        $this->send('update', [
-            'collection' => $collection,
-            'id' => $id,
-            'document' => $jsonDoc,
-        ]);
-    }
-
-    public function patch(string $collection, string $id, string $jsonPatch, bool $onlyEmpty): string
-    {
-        $response = $this->send('patch', [
-            'collection' => $collection,
-            'id' => $id,
-            'document' => $jsonPatch,
-            'only_empty' => $onlyEmpty,
-        ]);
-
-        return json_encode($response['data'], JSON_THROW_ON_ERROR);
-    }
-
-    public function upsert(string $collection, string $jsonMatch, string $jsonDoc): string
-    {
-        $response = $this->send('upsert', [
-            'collection' => $collection,
-            'match' => $jsonMatch,
-            'document' => $jsonDoc,
-        ]);
-
-        return json_encode($response['data'], JSON_THROW_ON_ERROR);
-    }
-
-    public function delete(string $collection, string $id): void
-    {
-        $this->send('delete', [
-            'collection' => $collection,
-            'id' => $id,
-        ]);
-    }
-
-    public function updateWhere(string $collection, string $jsonFilter, string $jsonDoc): int
-    {
-        $response = $this->send('update_where', [
-            'collection' => $collection,
-            'filter' => $jsonFilter,
-            'document' => $jsonDoc,
-        ]);
-
-        return (int) $response['data'];
-    }
-
-    public function deleteWhere(string $collection, string $jsonFilter): int
-    {
-        $response = $this->send('delete_where', [
-            'collection' => $collection,
-            'filter' => $jsonFilter,
-        ]);
-
-        return (int) $response['data'];
-    }
-
-    public function bulkInsert(string $collection, string $jsonDocs): string
-    {
-        $response = $this->send('bulk_insert', [
-            'collection' => $collection,
-            'documents' => $jsonDocs,
-        ]);
-
-        return json_encode($response['data'], JSON_THROW_ON_ERROR);
-    }
-
-    // -----------------------------------------------------------------------
-    // Queries
-    // -----------------------------------------------------------------------
-
-    public function query(string $jsonQuerySpec): string
-    {
-        $response = $this->send('query', [
-            'spec' => $jsonQuerySpec,
-        ]);
-
-        return json_encode($response['data'], JSON_THROW_ON_ERROR);
-    }
-
-    public function count(string $collection, ?string $jsonFilter = null): int
-    {
-        $params = ['collection' => $collection];
-        if ($jsonFilter !== null) {
-            $params['filter'] = $jsonFilter;
-        }
-
-        $response = $this->send('count', $params);
-
-        return (int) $response['data'];
-    }
-
-    // -----------------------------------------------------------------------
-    // Indexes
-    // -----------------------------------------------------------------------
-
-    public function createIndex(string $collection, string $field, string $indexType = 'hash'): void
-    {
-        $this->send('create_index', [
-            'collection' => $collection,
-            'field' => $field,
-            'index_type' => $indexType,
-        ]);
-    }
-
-    public function dropIndex(string $collection, string $field): void
-    {
-        $this->send('drop_index', [
-            'collection' => $collection,
-            'field' => $field,
-        ]);
-    }
-
-    // -----------------------------------------------------------------------
-    // Schema
-    // -----------------------------------------------------------------------
-
-    public function setSchema(string $collection, string $jsonSchema): void
-    {
-        $this->send('set_schema', [
-            'collection' => $collection,
-            'schema' => $jsonSchema,
-        ]);
-    }
-
-    // -----------------------------------------------------------------------
-    // Buffer control
-    // -----------------------------------------------------------------------
-
-    public function flush(): void
-    {
-        $this->send('flush');
-    }
-
-    public function flushCollection(string $collection): void
-    {
-        $this->send('flush_collection', ['collection' => $collection]);
-    }
-
-    public function configureBuffer(int $maxDocs, int $flushIntervalSecs): void
-    {
-        $this->send('configure_buffer', [
-            'max_docs' => $maxDocs,
-            'flush_interval_secs' => $flushIntervalSecs,
-        ]);
-    }
-
-    // -----------------------------------------------------------------------
-    // Encryption
-    // -----------------------------------------------------------------------
-
-    public function encrypt(string $key): void
-    {
-        $this->send('encrypt', ['encryption_key' => $key]);
-    }
-
-    public function decrypt(string $key): void
-    {
-        $this->send('decrypt', ['encryption_key' => $key]);
-    }
-
-    // -----------------------------------------------------------------------
-    // Cache
-    // -----------------------------------------------------------------------
-
-    public function clearCache(): void
-    {
-        $this->send('clear_cache');
-    }
-
-    // -----------------------------------------------------------------------
-    // Errors & Warnings
-    // -----------------------------------------------------------------------
-
-    public function getWarnings(): array
-    {
-        return $this->lastWarnings;
-    }
-
-    // -----------------------------------------------------------------------
-    // Internal: communication
-    // -----------------------------------------------------------------------
-
-    /**
-     * Send a command to the anvildb-server and return the parsed response.
-     *
-     * @return array{ok: bool, data: mixed, error?: string, error_code?: int, warnings?: array}
-     *
-     * @throws AnvilDbException On engine errors
-     * @throws ProcessException On communication failures
-     */
-    private function send(string $cmd, array $params = []): array
+    protected function exchange(string $request): string
     {
         $this->ensureProcess();
-
-        $request = json_encode([
-            'cmd' => $cmd,
-            'params' => (object) $params,
-        ], JSON_THROW_ON_ERROR);
 
         $written = @fwrite($this->stdin, $request . "\n");
         if ($written === false) {
@@ -363,19 +95,7 @@ class ProcessDriver implements DriverInterface
             throw new ProcessException('anvildb-server stopped responding' . ($stderr ? ": {$stderr}" : ''));
         }
 
-        $response = json_decode(trim($line), true);
-        if (!is_array($response)) {
-            throw new ProcessException('Invalid response from anvildb-server');
-        }
-
-        $this->lastWarnings = $response['warnings'] ?? [];
-
-        if (!($response['ok'] ?? false)) {
-            $errorMsg = $response['error'] ?? 'Unknown engine error';
-            throw new AnvilDbException($errorMsg, (int) ($response['error_code'] ?? 0));
-        }
-
-        return $response;
+        return $line;
     }
 
     private function ensureProcess(): void

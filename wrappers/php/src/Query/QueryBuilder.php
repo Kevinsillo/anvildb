@@ -384,10 +384,7 @@ class QueryBuilder
             $spec['offset'] = $this->offset;
         }
 
-        $json = json_encode($spec, JSON_THROW_ON_ERROR);
-        $resultJson = $this->driver->query($json);
-
-        return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
+        return $this->driver->call('query', ['spec' => $spec]);
     }
 
     /**
@@ -412,10 +409,11 @@ class QueryBuilder
      */
     public function update(array $data): int
     {
-        $filterJson = json_encode($this->filters, JSON_THROW_ON_ERROR);
-        $docJson = json_encode($data, JSON_THROW_ON_ERROR);
-
-        return $this->driver->updateWhere($this->collection, $filterJson, $docJson);
+        return $this->driver->call('update_where', [
+            'collection' => $this->collection,
+            'filter' => $this->filters,
+            'document' => $data,
+        ]);
     }
 
     /**
@@ -435,9 +433,10 @@ class QueryBuilder
      */
     public function delete(): int
     {
-        $filterJson = json_encode($this->filters, JSON_THROW_ON_ERROR);
-
-        return $this->driver->deleteWhere($this->collection, $filterJson);
+        return $this->driver->call('delete_where', [
+            'collection' => $this->collection,
+            'filter' => $this->filters,
+        ]);
     }
 
     /**
@@ -456,8 +455,9 @@ class QueryBuilder
      */
     public function count(): int
     {
-        $filterJson = !empty($this->filters) ? json_encode($this->filters, JSON_THROW_ON_ERROR) : null;
-
-        return $this->driver->count($this->collection, $filterJson);
+        return $this->driver->call('count', [
+            'collection' => $this->collection,
+            'filter' => $this->filters ?: null,
+        ]);
     }
 }

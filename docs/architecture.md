@@ -4,65 +4,40 @@
 
 ## Communication Modes
 
-The PHP wrapper supports two communication modes with the Rust core, selected automatically:
-
-### FFI Driver (default)
-
-Direct in-process calls via PHP's FFI extension. Data crosses the boundary as:
-- **JSON strings** for documents and query results
-- **Opaque pointer** (`void*`) for the engine handle
-- **`int32_t`/`int64_t`** for status codes and counts
-
-The C API is defined in `wrappers/php/src/FFI/anvildb.h`, with Rust implementations in `core/src/ffi.rs`. See the full function list in the [C API Reference](c-api.md).
-
-### Process Driver (fallback)
-
-When `ext-ffi` is not available, the wrapper spawns `anvildb-server` as a long-running subprocess and communicates via stdin/stdout using a JSON line-delimited protocol:
+There is one way into the engine, the JSON [protocol](protocol.md) (`core/src/protocol.rs`), and two thin transports for it:
 
 ```
-PHP (ProcessDriver)          anvildb-server
-     │                            │
-     │── {"cmd":"insert",...}\n ──>│
-     │<── {"ok":true,"data":...}──│
-     │                            │
+AnvilDb / Collection / QueryBuilder
+              │
+        AbstractDriver                  builds requests, reads responses
+          /        \
+    FFIDriver    ProcessDriver          transport only
+        │              │
+     ffi.rs      anvildb-server         transport only
+          \        /
+         protocol.rs ── Engine
 ```
 
-Each command is a single JSON line on stdin; each response is a single JSON line on stdout. The process stays alive for the lifetime of the `AnvilDb` instance and is terminated on `close()`/`shutdown()` or `__destruct()`.
+- **FFI driver (default)**: in-process calls to `anvildb_call` ([C API](c-api.md))
+- **Process driver (fallback)**: `anvildb-server` as a subprocess, one JSON message per line. It lives as long as the `AnvilDb` instance
 
 ### Driver Selection
 
 `DriverFactory` selects the driver automatically:
 
 1. If env var `ANVILDB_DRIVER=ffi` or `process` → use that driver explicitly
-2. If `ext-ffi` is loaded → `FFIDriver`
+2. If `ext-ffi` is usable → `FFIDriver`
 3. Otherwise → `ProcessDriver`
-
-### Driver Architecture
-
-```
-AnvilDb / Collection / QueryBuilder
-              │
-        DriverInterface
-          /        \
-    FFIDriver    ProcessDriver
-        │              │
-    Bridge.php    anvildb-server (stdin/stdout)
-        │              │
-    libanvildb.so   Rust Engine
-```
 
 ## Memory Management
 
-In FFI mode, Rust-allocated strings returned to PHP must be freed with `anvildb_free_string()`. The `FFIDriver` handles this automatically. On PHP 8.4+, FFI may return native PHP strings instead of `CData` pointers — the driver handles both cases.
-
-In Process mode, memory management is handled entirely by the server process — no manual cleanup needed on the PHP side.
+In FFI mode, strings returned by the engine must be freed with `anvildb_free_string()`; `FFIDriver` does it. In process mode there is nothing to free on the PHP side.
 
 ## Engine Lifecycle
 
-1. `anvildb_open(path, key)` — creates an `Engine` instance, discovers collections (lazy), boxed as `*mut Engine`
-2. All operations receive the engine handle
-3. `anvildb_close(handle)` — reconstructs the `Box<Engine>` and drops it
-4. `anvildb_shutdown(handle)` — flushes all write buffers before close (via `Drop`)
+1. `anvildb_open(path, key)` — creates an `Engine`, discovers collections (lazy), boxed as `*mut Engine`
+2. Every request goes through `anvildb_call(handle, request)`
+3. `anvildb_close(handle)` — drops the engine, which flushes pending writes
 
 ## Lazy Loading
 
@@ -97,7 +72,7 @@ The buffer (`core/src/buffer.rs`) tracks which collections have pending (unflush
 
 The codec (`core/src/storage/codec.rs`) handles all data encoding/decoding:
 - **Compression**: always active, using `miniz_oxide` (pure Rust deflate). Reduces file sizes 5-10x for typical JSON data.
-- **Encryption**: opt-in AES-256-GCM via `aes-gcm` (pure Rust). Each file gets a unique 12-byte random nonce prepended to the ciphertext. Key is a 32-byte value passed as 64-char hex string through the FFI boundary.
+- **Encryption**: opt-in AES-256-GCM via `aes-gcm` (pure Rust). Each file gets a unique 12-byte random nonce prepended to the ciphertext. Key is a 32-byte value passed as 64-char hex string in the protocol.
 
 ## Joins
 

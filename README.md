@@ -42,7 +42,7 @@ The goal was to have something fast for scaffolding projects and prototyping ide
 
 ## Wrappers
 
-The core exposes a C API (`anvildb.h`) and a JSON-over-pipes protocol (`anvildb-server`) — any language can integrate via FFI or subprocess.
+Everything the core does is a [JSON message](docs/protocol.md), sent through a five-function C API (`anvildb.h`) or to `anvildb-server` over pipes — any language can integrate via FFI or subprocess.
 
 | Language | Package | Status |
 |----------|---------|--------|

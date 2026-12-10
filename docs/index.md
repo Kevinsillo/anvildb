@@ -7,7 +7,8 @@
 ## Core
 
 - [Architecture](architecture.md) — Driver system (FFI + Process), storage, write buffer, compression, encryption, joins, indexes
-- [C API Reference](c-api.md) — All `extern "C"` functions, parameters, return values
+- [Protocol Reference](protocol.md) — The JSON commands, their params and responses
+- [C API Reference](c-api.md) — The five `extern "C"` functions that carry them
 - [Error Codes](error-codes.md) — Numeric error codes and warning system
 
 ## Contributing

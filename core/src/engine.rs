@@ -86,8 +86,6 @@ fn save_indexes(col: &Collection, data_path: &str, key: Option<&[u8; 32]>) -> Db
 pub struct Engine {
     pub data_path: String,
     pub collections: Arc<RwLock<Collections>>,
-    pub last_error: Mutex<Option<String>>,
-    pub last_error_code: Mutex<i32>,
     pub warnings: Mutex<Vec<String>>,
     store: Arc<Store>,
     shutdown: Arc<(Mutex<bool>, Condvar)>,
@@ -153,8 +151,6 @@ impl Engine {
         Ok(Engine {
             data_path: data_path.to_string(),
             collections: Arc::clone(&store.collections),
-            last_error: Mutex::new(None),
-            last_error_code: Mutex::new(0),
             warnings: Mutex::new(initial_warnings),
             store,
             shutdown,
@@ -175,54 +171,6 @@ impl Engine {
             if let Err(e) = store.flush() {
                 log::error!("background flush failed: {}", e);
             }
-        }
-    }
-
-    /// Set the last error message (with a generic error code of -1).
-    pub fn set_error(&self, msg: String) {
-        if let Ok(mut err) = self.last_error.lock() {
-            *err = Some(msg);
-        }
-        if let Ok(mut code) = self.last_error_code.lock() {
-            *code = -1;
-        }
-    }
-
-    /// Set the last error from a `DbError`, capturing both the message and
-    /// the numeric error code.
-    pub fn set_error_from(&self, error: &crate::error::DbError) {
-        if let Ok(mut err) = self.last_error.lock() {
-            *err = Some(error.to_string());
-        }
-        if let Ok(mut code) = self.last_error_code.lock() {
-            *code = error.code();
-        }
-    }
-
-    /// Get and clear the last error message.
-    pub fn take_error(&self) -> Option<String> {
-        if let Ok(mut err) = self.last_error.lock() {
-            err.take()
-        } else {
-            None
-        }
-    }
-
-    /// Get and clear the last error code. Returns 0 when there is no error.
-    pub fn take_error_code(&self) -> i32 {
-        if let Ok(mut code) = self.last_error_code.lock() {
-            let c = *code;
-            *code = 0;
-            c
-        } else {
-            0
-        }
-    }
-
-    /// Add a warning message to the accumulator.
-    pub fn push_warning(&self, msg: String) {
-        if let Ok(mut warnings) = self.warnings.lock() {
-            warnings.push(msg);
         }
     }
 
@@ -1056,7 +1004,7 @@ mod tests {
         engine.create_collection("orders").unwrap();
         engine.insert("users", r#"{"id":"u1"}"#).unwrap();
         engine.insert("orders", r#"{"user_id":"u1"}"#).unwrap();
-        let query = r#"{"collection":"users","joins":[{"collection":"orders","type":"inner","left_field":"id","right_field":"user_id"}]}"#;
+        let query = r#"{"collection":"users","joins":[{"collection":"orders","join_type":"inner","left_field":"id","right_field":"user_id"}]}"#;
         assert_eq!(engine.query(query).unwrap().len(), 1);
 
         engine.insert("orders", r#"{"user_id":"u1"}"#).unwrap();

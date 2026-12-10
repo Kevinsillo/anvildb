@@ -48,10 +48,7 @@ class Collection
      */
     public function insert(array $document): array
     {
-        $json = $this->encodeObject($document);
-        $resultJson = $this->driver->insert($this->name, $json);
-
-        return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
+        return $this->call('insert', ['document' => $this->asObject($document)]);
     }
 
     /**
@@ -78,10 +75,7 @@ class Collection
      */
     public function bulkInsert(array $documents): array
     {
-        $json = json_encode($documents, JSON_THROW_ON_ERROR);
-        $resultJson = $this->driver->bulkInsert($this->name, $json);
-
-        return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
+        return $this->call('bulk_insert', ['documents' => $documents]);
     }
 
     /**
@@ -102,13 +96,7 @@ class Collection
      */
     public function find(string $id): ?array
     {
-        $resultJson = $this->driver->findById($this->name, $id);
-
-        if ($resultJson === null) {
-            return null;
-        }
-
-        return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
+        return $this->call('find_by_id', ['id' => $id]);
     }
 
     /**
@@ -130,8 +118,7 @@ class Collection
      */
     public function update(string $id, array $data): bool
     {
-        $json = $this->encodeObject($data);
-        $this->driver->update($this->name, $id, $json);
+        $this->call('update', ['id' => $id, 'document' => $this->asObject($data)]);
 
         return true;
     }
@@ -154,9 +141,11 @@ class Collection
      */
     public function patch(string $id, array $fields, bool $onlyEmpty = false): array
     {
-        $resultJson = $this->driver->patch($this->name, $id, $this->encodeObject($fields), $onlyEmpty);
-
-        return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
+        return $this->call('patch', [
+            'id' => $id,
+            'document' => $this->asObject($fields),
+            'only_empty' => $onlyEmpty,
+        ]);
     }
 
     /**
@@ -177,13 +166,10 @@ class Collection
      */
     public function upsert(array $match, array $fields = []): array
     {
-        $resultJson = $this->driver->upsert(
-            $this->name,
-            $this->encodeObject($match),
-            $this->encodeObject($fields),
-        );
-
-        return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
+        return $this->call('upsert', [
+            'match' => $this->asObject($match),
+            'document' => $this->asObject($fields),
+        ]);
     }
 
     /**
@@ -197,7 +183,7 @@ class Collection
      */
     public function delete(string $id): bool
     {
-        $this->driver->delete($this->name, $id);
+        $this->call('delete', ['id' => $id]);
 
         return true;
     }
@@ -545,7 +531,10 @@ class Collection
      */
     public function createIndex(string|array $field, string $type = 'hash'): void
     {
-        $this->driver->createIndex($this->name, implode(',', (array) $field), $type);
+        $this->call('create_index', [
+            'field' => implode(',', (array) $field),
+            'index_type' => $type,
+        ]);
     }
 
     /**
@@ -561,7 +550,7 @@ class Collection
      */
     public function dropIndex(string|array $field): void
     {
-        $this->driver->dropIndex($this->name, implode(',', (array) $field));
+        $this->call('drop_index', ['field' => implode(',', (array) $field)]);
     }
 
     /**
@@ -590,8 +579,7 @@ class Collection
      */
     public function setSchema(array $schema): void
     {
-        $json = json_encode($schema, JSON_THROW_ON_ERROR);
-        $this->driver->setSchema($this->name, $json);
+        $this->call('set_schema', ['schema' => $schema]);
     }
 
     /**
@@ -608,7 +596,7 @@ class Collection
      */
     public function flush(): void
     {
-        $this->driver->flushCollection($this->name);
+        $this->call('flush_collection');
     }
 
     /**
@@ -737,11 +725,19 @@ class Collection
     }
 
     /**
-     * Encode a document, keeping an empty array as `{}` rather than `[]`.
+     * Run a command on this collection.
      */
-    private function encodeObject(array $data): string
+    private function call(string $cmd, array $params = []): mixed
     {
-        return json_encode($data ?: new \stdClass(), JSON_THROW_ON_ERROR);
+        return $this->driver->call($cmd, ['collection' => $this->name] + $params);
+    }
+
+    /**
+     * Keep an empty document encoded as `{}` rather than `[]`.
+     */
+    private function asObject(array $data): array|object
+    {
+        return $data ?: new \stdClass();
     }
 
     private function castValue(string $val): mixed

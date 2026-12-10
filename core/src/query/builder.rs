@@ -5,6 +5,7 @@ use crate::error::{DbError, DbResult};
 
 /// A join clause describing how to merge two collections.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JoinClause {
     /// The collection to join against.
     pub collection: String,
@@ -26,6 +27,7 @@ fn default_join_type() -> String {
 
 /// An aggregation operation.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Aggregation {
     /// The aggregation function: "sum", "avg", "min", "max", "count".
     pub function: String,
@@ -37,6 +39,7 @@ pub struct Aggregation {
 
 /// A group_by clause with aggregations.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GroupBy {
     /// The field(s) to group by.
     pub fields: Vec<String>,
@@ -47,6 +50,7 @@ pub struct GroupBy {
 
 /// A complete query specification deserialized from JSON.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QuerySpec {
     pub collection: String,
     #[serde(default)]
@@ -64,6 +68,7 @@ pub struct QuerySpec {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Filter {
     pub field: String,
     pub op: String,
@@ -71,6 +76,7 @@ pub struct Filter {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OrderBy {
     pub field: String,
     #[serde(default = "default_dir")]
@@ -89,7 +95,7 @@ impl QuerySpec {
     }
 }
 
-/// Parse a filter-only JSON (used by anvildb_count).
+/// Parse a filter-only JSON (used by count and bulk mutations).
 /// Expected format: `[{"field":"x","op":"=","value":"y"}]` or `{"field":"x","op":"=","value":"y"}`
 pub fn parse_filters(json: &str) -> DbResult<Vec<Filter>> {
     if json.is_empty() || json == "null" {

@@ -93,7 +93,7 @@ class AnvilDb
     public function shutdown(): void
     {
         if (!$this->closed) {
-            $this->driver->shutdown();
+            $this->driver->close();
             $this->closed = true;
         }
     }
@@ -113,7 +113,7 @@ class AnvilDb
     public function flush(): void
     {
         $this->ensureOpen();
-        $this->driver->flush();
+        $this->driver->call('flush');
     }
 
     /**
@@ -141,7 +141,10 @@ class AnvilDb
     public function configureBuffer(int $maxDocs = 100, int $flushIntervalSecs = 5): void
     {
         $this->ensureOpen();
-        $this->driver->configureBuffer($maxDocs, $flushIntervalSecs);
+        $this->driver->call('configure_buffer', [
+            'max_docs' => $maxDocs,
+            'flush_interval_secs' => $flushIntervalSecs,
+        ]);
     }
 
     /**
@@ -184,7 +187,7 @@ class AnvilDb
     public function createCollection(string $name): void
     {
         $this->ensureOpen();
-        $this->driver->createCollection($name);
+        $this->driver->call('create_collection', ['name' => $name]);
     }
 
     /**
@@ -203,7 +206,7 @@ class AnvilDb
     public function dropCollection(string $name): void
     {
         $this->ensureOpen();
-        $this->driver->dropCollection($name);
+        $this->driver->call('drop_collection', ['name' => $name]);
     }
 
     /**
@@ -217,9 +220,8 @@ class AnvilDb
     public function listCollections(): array
     {
         $this->ensureOpen();
-        $json = $this->driver->listCollections();
 
-        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        return $this->driver->call('list_collections');
     }
 
     /**
@@ -245,7 +247,7 @@ class AnvilDb
     public function encrypt(string $key): void
     {
         $this->ensureOpen();
-        $this->driver->encrypt($key);
+        $this->driver->call('encrypt', ['encryption_key' => $key]);
     }
 
     /**
@@ -264,7 +266,7 @@ class AnvilDb
     public function decrypt(string $key): void
     {
         $this->ensureOpen();
-        $this->driver->decrypt($key);
+        $this->driver->call('decrypt', ['encryption_key' => $key]);
     }
 
     /**
@@ -277,7 +279,7 @@ class AnvilDb
     public function clearCache(): void
     {
         $this->ensureOpen();
-        $this->driver->clearCache();
+        $this->driver->call('clear_cache');
     }
 
     /**

@@ -6,27 +6,16 @@ How to create an AnvilDB wrapper for a new programming language. The core engine
 
 ## What a Wrapper Does
 
-A wrapper can use either of two communication modes:
+It sends the JSON messages of the [protocol](protocol.md) to the engine and offers an idiomatic API in the target language. There are two ways to send them:
 
-### Option A: FFI (recommended for performance)
+| Transport | How | When |
+|-----------|-----|------|
+| FFI | Load the shared library and call `anvildb_call` ([C API](c-api.md)) | The language can call C. Fastest |
+| Process | Run `anvildb-server` and exchange lines through its pipes | No FFI needed |
 
-1. **Loads** the native shared library (`libanvildb.so` / `.dylib` / `.dll`)
-2. **Calls** the C functions (see [C API Reference](c-api.md))
-3. **Handles** memory management (freeing Rust-allocated strings via `anvildb_free_string`)
+Messages and responses are identical, so supporting both only means writing two small transports. Prefer FFI and fall back to the process.
 
-### Option B: Process (recommended for zero-dependency wrappers)
-
-1. **Spawns** the `anvildb-server` binary as a long-running subprocess
-2. **Sends** commands as JSON lines to stdin
-3. **Reads** responses as JSON lines from stdout
-
-This mode requires no FFI support in the target language — just the ability to run a process and read/write its pipes.
-
-Both options expose the same functionality. The wrapper should:
-- **Expose** an idiomatic API in the target language
-- **Auto-detect** which mode is available (prefer FFI, fall back to process)
-
-The wrapper does NOT need to understand Rust internals — only the C API or JSON protocol contract.
+On open, send `version` and refuse a protocol other than the one the wrapper was written for.
 
 ## Naming Conventions
 
@@ -38,9 +27,10 @@ The wrapper does NOT need to understand Rust internals — only the C API or JSO
 
 Every wrapper MUST expose:
 
-- [ ] Open / close / shutdown
+- [ ] Open / close
+- [ ] Protocol version check
 - [ ] Create / drop / list collections
-- [ ] Insert / find / update / delete / bulk insert
+- [ ] Insert / find / update / patch / upsert / delete / bulk insert
 - [ ] Bulk mutations (update_where / delete_where)
 - [ ] Query with filters, sorting, limit, offset
 - [ ] Joins (inner, left)
@@ -49,7 +39,7 @@ Every wrapper MUST expose:
 - [ ] Schema validation
 - [ ] Flush / configure buffer
 - [ ] Encrypt / decrypt
-- [ ] Error handling (codes + messages)
+- [ ] Error handling (codes + messages) and warnings
 - [ ] Automatic string cleanup (`anvildb_free_string`)
 
 ## Library / Binary Detection
@@ -101,85 +91,49 @@ Each wrapper is distributed via subtree split (see [CI/CD](ci-cd.md)):
 
 ## Example
 
-A minimal Python wrapper showing the pattern:
+A complete minimal wrapper in Python over FFI:
 
 ```python
 import ctypes, json
 
 class AnvilDb:
-    def __init__(self, path, key=None):
-        self._lib = ctypes.CDLL("libanvildb.so")
-        self._handle = self._lib.anvildb_open(path.encode(), key.encode() if key else None)
+    def __init__(self, path, key=None, library="libanvildb.so"):
+        lib = self._lib = ctypes.CDLL(library)
+        lib.anvildb_open.restype = ctypes.c_void_p
+        lib.anvildb_open.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        # c_void_p, not c_char_p: the pointer is needed to free the string
+        lib.anvildb_open_error.restype = ctypes.c_void_p
+        lib.anvildb_call.restype = ctypes.c_void_p
+        lib.anvildb_call.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.anvildb_close.argtypes = [ctypes.c_void_p]
+        lib.anvildb_free_string.argtypes = [ctypes.c_void_p]
 
-    def insert(self, collection, doc):
-        result = self._lib.anvildb_insert(self._handle, collection.encode(), json.dumps(doc).encode())
-        if not result:
-            raise RuntimeError(self._get_error())
-        parsed = json.loads(ctypes.string_at(result).decode())
-        self._lib.anvildb_free_string(result)
-        return parsed
+        self._handle = lib.anvildb_open(path.encode(), key.encode() if key else None)
+        if not self._handle:
+            raise RuntimeError(self._take(lib.anvildb_open_error())["error"])
+        if self.call("version")["protocol"] != 1:
+            raise RuntimeError("Unsupported protocol version")
+
+    def call(self, cmd, **params):
+        request = json.dumps({"cmd": cmd, "params": params}).encode()
+        response = self._take(self._lib.anvildb_call(self._handle, request))
+        if not response["ok"]:
+            raise RuntimeError(f'{response["error_code"]}: {response["error"]}')
+        return response["data"]
 
     def close(self):
         self._lib.anvildb_close(self._handle)
+        self._handle = None
+
+    def _take(self, pointer):
+        text = ctypes.string_at(pointer).decode()
+        self._lib.anvildb_free_string(pointer)
+        return json.loads(text)
 ```
 
-A production wrapper should define proper `argtypes`/`restype` for all functions and handle all error cases.
-
-## Process Protocol Reference
-
-For wrappers using the process driver (`anvildb-server`), here is the JSON protocol:
-
-### Request format
-
-One JSON object per line on stdin:
-
-```json
-{"cmd": "<command>", "params": { ... }}
+```python
+db = AnvilDb("./data")
+db.call("create_collection", name="users")
+user = db.call("insert", collection="users", document={"name": "Alice"})
+db.close()
 ```
-
-### Response format
-
-One JSON object per line on stdout:
-
-```json
-{"ok": true, "data": <result>, "warnings": ["..."]}
-{"ok": false, "error": "<message>", "error_code": 1200, "warnings": []}
-```
-
-### Commands
-
-| Command | Params | Response `data` |
-|---------|--------|-----------------|
-| `open` | `path`, `encryption_key?` | `null` |
-| `close` / `shutdown` | — | `null` |
-| `create_collection` | `name` | `null` |
-| `drop_collection` | `name` | `null` |
-| `list_collections` | — | `["col1", ...]` |
-| `insert` | `collection`, `document` (JSON string) | `{...doc with id...}` |
-| `find_by_id` | `collection`, `id` | `{...doc...}` or `null` |
-| `update` | `collection`, `id`, `document` (JSON string) | `null` |
-| `delete` | `collection`, `id` | `null` |
-| `bulk_insert` | `collection`, `documents` (JSON string) | `[...docs...]` |
-| `patch` | `collection`, `id`, `document` (JSON string), `only_empty?` (bool) | `{...doc...}` |
-| `upsert` | `collection`, `match` (JSON string), `document` (JSON string) | `{...doc...}` |
-| `update_where` | `collection`, `filter` (JSON string), `document` (JSON string) | `5` (affected count) |
-| `delete_where` | `collection`, `filter` (JSON string) | `3` (deleted count) |
-| `query` | `spec` (JSON string) | `[...results...]` |
-| `count` | `collection`, `filter?` (JSON string) | `42` |
-| `create_index` | `collection`, `field`, `index_type?` | `null` |
-| `drop_index` | `collection`, `field` | `null` |
-| `set_schema` | `collection`, `schema` (JSON string) | `null` |
-| `flush` | — | `null` |
-| `flush_collection` | `collection` | `null` |
-| `configure_buffer` | `max_docs`, `flush_interval_secs` | `null` |
-| `encrypt` | `encryption_key` | `null` |
-| `decrypt` | `encryption_key` | `null` |
-| `clear_cache` | — | `null` |
-
-### Notes
-
-- `open` must be the first command after spawning the process
-- `document`, `documents`, `spec`, `schema`, and `filter` params are JSON strings (double-encoded)
-- The process exits after `close`, `shutdown`, or stdin EOF
-- Logs go to stderr, responses only to stdout
-- Always flush stdout after writing a command; the server flushes stdout after each response

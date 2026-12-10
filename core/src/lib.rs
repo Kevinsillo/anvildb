@@ -5,6 +5,7 @@ pub mod engine;
 pub mod error;
 pub mod ffi;
 mod index;
+pub mod protocol;
 mod query;
 mod storage;
 mod store;
