@@ -17,6 +17,10 @@ $db = new AnvilDb('/path/to/data');
 $db = new AnvilDb('/path/to/data', 'aabbccdd...64chars...');
 ```
 
+### `getDriverName(): string`
+
+Returns the driver in use: `ffi` or `process`.
+
 ### `close(): void`
 
 Flushes pending writes, closes the engine and frees resources. Called automatically on destruction.
@@ -105,6 +109,18 @@ Replaces the document with the given data (preserving the ID). Returns `true` on
 
 Deletes a document by ID. Returns `true` on success.
 
+### `patch(string $id, array $fields, bool $onlyEmpty = false): array`
+
+Sets the given fields and keeps the rest; returns the resulting document. With `$onlyEmpty`, only fields that are missing or `null` are filled. Atomic across processes.
+
+### `upsert(array $match, array $fields = []): array`
+
+Updates the document whose fields equal `$match`, merging `$fields`, or inserts one made of both. Throws if several documents match. Atomic across processes.
+
+```php
+$mails->upsert(['account' => 'a@b.com', 'uid' => 7], ['subject' => 'Hi']);
+```
+
 ### `flush(): void`
 
 Flushes pending buffered writes for this collection to disk.
@@ -145,13 +161,13 @@ Exports the collection to a CSV file. Returns the number of exported documents. 
 
 Imports documents from a CSV file (first row = headers). Returns the number of imported documents. Inserts in batches of 1000.
 
-### `createIndex(string $field, string $type = 'hash'): void`
+### `createIndex(string|array $field, string $type = 'hash'): void`
 
-Creates an index on a field. Types: `hash`, `unique`, `range`.
+Creates an index. Types: `hash`, `unique`, `range`. A `unique` index may span several fields (`['agency', 'ref']`) and rejects duplicates; queries do not use indexes yet (see [limitations](behavior.md#limitations)).
 
-### `dropIndex(string $field): void`
+### `dropIndex(string|array $field): void`
 
-Drops an index on a field.
+Drops an index, given the same field or fields used to create it.
 
 ### `setSchema(array $schema): void`
 
@@ -275,14 +291,12 @@ Base exception for all database errors (validation failures, missing documents, 
 
 Thrown when the FFI bridge fails to load (missing `.so`, FFI disabled, unsupported platform).
 
+## Error codes
+
+Engine errors throw `AnvilDbException`, and `getCode()` identifies the cause. Constants: `COLLECTION_NOT_FOUND`, `COLLECTION_ALREADY_EXISTS`, `DOCUMENT_NOT_FOUND`, `DUPLICATE_KEY`, `VALIDATION`. All codes are listed in the [core documentation](https://github.com/kevinsillo/anvildb/blob/main/docs/error-codes.md).
+
 ## Concurrency
 
-Several processes can use the same data directory.
-
-- Writes are serialized with an exclusive lock on `<dataPath>/.lock`. A writer waits until the lock is free.
-- Reads take no lock and see the latest data written to disk.
-- Each operation is atomic: if `bulkInsert()` or a bulk update fails, nothing changes. There are no transactions across operations, so a read followed by `update()` can overwrite a change made in between.
-- With buffering enabled, the lock is held until the pending writes are flushed.
-- The lock relies on the filesystem's file locking; network filesystems may not honor it.
+Several processes can use the same data directory. See [Behavior and limitations](behavior.md#concurrency-and-durability).
 
 Each write rewrites the whole collection file, so single writes get slower as the collection grows. Prefer `bulkInsert()` and bulk updates, or enable buffering for loops of single writes.

@@ -46,6 +46,10 @@ class DriverFactory
             return new ProcessDriver();
         }
 
+        if ($override !== false && $override !== '') {
+            throw new AnvilDbException("Unknown ANVILDB_DRIVER '{$override}' (expected ffi or process)");
+        }
+
         if (extension_loaded('ffi')) {
             try {
                 return new FFIDriver();

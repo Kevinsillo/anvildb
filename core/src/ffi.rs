@@ -1,7 +1,11 @@
+use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
+use serde_json::Value;
+
 use crate::engine::Engine;
+use crate::error::{DbError, DbResult};
 
 /// Opaque handle to the engine.
 pub type AnvilDbHandle = *mut Engine;
@@ -31,6 +35,24 @@ pub unsafe fn free_c_string(ptr: *const c_char) {
     }
 }
 
+/// Parse the key passed on open. A malformed key is an error: ignoring it would
+/// silently create an unencrypted database.
+pub fn parse_optional_key(hex: Option<&str>) -> DbResult<Option<[u8; 32]>> {
+    hex.map(|hex| {
+        parse_hex_key(hex).ok_or_else(|| {
+            DbError::InvalidArgument(
+                "Encryption key must be a 64-character hex string (32 bytes)".into(),
+            )
+        })
+    })
+    .transpose()
+}
+
+thread_local! {
+    /// Why the last `anvildb_open` of this thread failed (there is no handle to ask).
+    static OPEN_ERROR: RefCell<Option<(String, i32)>> = const { RefCell::new(None) };
+}
+
 /// Parse a hex string into a 32-byte key. Returns None if invalid.
 pub fn parse_hex_key(hex: &str) -> Option<[u8; 32]> {
     if hex.len() != 64 {
@@ -41,6 +63,17 @@ pub fn parse_hex_key(hex: &str) -> Option<[u8; 32]> {
         key[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
     }
     Some(key)
+}
+
+/// Serialize a document result, recording the error if there is one.
+fn document_to_c(eng: &Engine, result: DbResult<Value>) -> *const c_char {
+    match result {
+        Ok(doc) => string_to_c(doc.to_string()),
+        Err(e) => {
+            eng.set_error_from(&e);
+            std::ptr::null()
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -55,20 +88,36 @@ pub unsafe extern "C" fn anvildb_open(
     #[cfg(feature = "debug-logs")]
     let _ = env_logger::try_init();
 
-    let path = match cstr_to_str(data_path) {
-        Some(s) => s,
-        None => return std::ptr::null_mut(),
+    let result = match cstr_to_str(data_path) {
+        Some(path) => parse_optional_key(cstr_to_str(encryption_key))
+            .and_then(|key| Engine::open(path, key.as_ref())),
+        None => Err(DbError::InvalidArgument("Invalid data path".into())),
     };
 
-    let key = cstr_to_str(encryption_key).and_then(|hex| parse_hex_key(hex));
-
-    match Engine::open(path, key.as_ref()) {
+    match result {
         Ok(eng) => Box::into_raw(Box::new(eng)),
         Err(e) => {
             log::error!("anvildb_open failed: {}", e);
+            OPEN_ERROR.with(|slot| *slot.borrow_mut() = Some((e.to_string(), e.code())));
             std::ptr::null_mut()
         }
     }
+}
+
+/// Message of the last failed `anvildb_open` on this thread, or `NULL`.
+/// The caller must free it with `anvildb_free_string`.
+#[no_mangle]
+pub extern "C" fn anvildb_open_error() -> *const c_char {
+    OPEN_ERROR.with(|slot| match slot.borrow().as_ref() {
+        Some((message, _)) => string_to_c(message.clone()),
+        None => std::ptr::null(),
+    })
+}
+
+/// Error code of the last failed `anvildb_open` on this thread, or 0.
+#[no_mangle]
+pub extern "C" fn anvildb_open_error_code() -> i32 {
+    OPEN_ERROR.with(|slot| slot.borrow().as_ref().map_or(0, |(_, code)| *code))
 }
 
 #[no_mangle]
@@ -358,6 +407,51 @@ pub unsafe extern "C" fn anvildb_bulk_insert(
 // ---------------------------------------------------------------------------
 // Bulk mutations
 // ---------------------------------------------------------------------------
+
+/// Returns the resulting document as JSON (free it), or `NULL` on error.
+#[no_mangle]
+pub unsafe extern "C" fn anvildb_patch(
+    handle: AnvilDbHandle,
+    collection: *const c_char,
+    id: *const c_char,
+    json_patch: *const c_char,
+    only_empty: i32,
+) -> *const c_char {
+    let eng = match handle.as_ref() {
+        Some(e) => e,
+        None => return std::ptr::null(),
+    };
+    let (Some(collection), Some(id), Some(patch)) =
+        (cstr_to_str(collection), cstr_to_str(id), cstr_to_str(json_patch))
+    else {
+        eng.set_error("Invalid argument".into());
+        return std::ptr::null();
+    };
+
+    document_to_c(eng, eng.patch(collection, id, patch, only_empty != 0))
+}
+
+/// Returns the resulting document as JSON (free it), or `NULL` on error.
+#[no_mangle]
+pub unsafe extern "C" fn anvildb_upsert(
+    handle: AnvilDbHandle,
+    collection: *const c_char,
+    json_match: *const c_char,
+    json_doc: *const c_char,
+) -> *const c_char {
+    let eng = match handle.as_ref() {
+        Some(e) => e,
+        None => return std::ptr::null(),
+    };
+    let (Some(collection), Some(criteria), Some(doc)) =
+        (cstr_to_str(collection), cstr_to_str(json_match), cstr_to_str(json_doc))
+    else {
+        eng.set_error("Invalid argument".into());
+        return std::ptr::null();
+    };
+
+    document_to_c(eng, eng.upsert(collection, criteria, doc))
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn anvildb_update_where(
@@ -809,4 +903,33 @@ pub unsafe extern "C" fn anvildb_last_error_code(handle: AnvilDbHandle) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn anvildb_free_string(ptr: *const c_char) {
     free_c_string(ptr);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn malformed_key_is_rejected_instead_of_ignored() {
+        assert!(parse_optional_key(None).unwrap().is_none());
+        assert!(parse_optional_key(Some(&"ab".repeat(32))).unwrap().is_some());
+        assert!(parse_optional_key(Some("not-a-key")).is_err());
+        assert!(parse_optional_key(Some("")).is_err());
+    }
+
+    #[test]
+    fn failed_open_reports_why() {
+        let dir = TempDir::new();
+        let path = CString::new(dir.path()).unwrap();
+        let key = CString::new("not-a-key").unwrap();
+
+        unsafe {
+            assert!(anvildb_open(path.as_ptr(), key.as_ptr()).is_null());
+            let message = anvildb_open_error();
+            assert!(cstr_to_str(message).unwrap().contains("64-character"));
+            anvildb_free_string(message);
+        }
+        assert_eq!(anvildb_open_error_code(), 1800);
+    }
 }

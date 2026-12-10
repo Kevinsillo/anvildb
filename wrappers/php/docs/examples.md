@@ -231,14 +231,14 @@ $results = $orders->groupBy(['product', 'status'], [
 ## Indexes
 
 ```php
-// Hash index — O(1) lookups for equality (=, !=, in, not_in)
-$users->createIndex('role', 'hash');
-
-// Unique index — same as hash but enforces unique values
+// Unique index — rejects duplicate values
 $users->createIndex('email', 'unique');
 
-// Range index — B-tree for range queries (>, <, >=, <=, between)
-$users->createIndex('age', 'range');
+// Unique over several fields together
+$users->createIndex(['company', 'employee_number'], 'unique');
+
+// hash and range indexes are accepted, but queries do not use them yet
+$users->createIndex('role', 'hash');
 
 // Drop an index
 $users->dropIndex('role');
@@ -259,6 +259,19 @@ $users->setSchema([
 
 // This will throw AnvilDbException (age must be int)
 $users->insert(['name' => 'Eve', 'age' => 'twenty-five']);
+```
+
+## Patch and Upsert
+
+```php
+// Set some fields, keep the rest
+$users->patch($id, ['city' => 'Madrid']);
+
+// Fill only what is missing or null
+$users->patch($id, ['city' => 'Sevilla'], onlyEmpty: true);
+
+// Insert, or update the document with that key
+$users->upsert(['email' => 'ana@example.com'], ['name' => 'Ana']);
 ```
 
 ## Write Buffering

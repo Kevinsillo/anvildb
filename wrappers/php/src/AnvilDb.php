@@ -46,6 +46,14 @@ class AnvilDb
     }
 
     /**
+     * Driver in use: `ffi`, or `process` (chosen when FFI is not usable).
+     */
+    public function getDriverName(): string
+    {
+        return $this->driver->name();
+    }
+
+    /**
      * Destructor that ensures the database handle is closed.
      */
     public function __destruct()

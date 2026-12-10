@@ -116,4 +116,6 @@ Multiple joins are applied sequentially (left-to-right).
 - **Unique**: `HashMap<String, usize>` — equality with uniqueness enforcement
 - **Range**: `BTreeMap<String, Vec<usize>>` — ordered lookups (>, <, >=, <=, between)
 
+The query engine does not consult indexes yet: only unique constraints (single or composite) have an effect.
+
 The declared indexes and schema are persisted in `data/collections/{collection}.def`. Index contents are rebuilt from the documents when the collection is loaded. A snapshot of each index is also written to `data/indexes/` when it is created, but it is not read back.

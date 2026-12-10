@@ -48,7 +48,7 @@ class Collection
      */
     public function insert(array $document): array
     {
-        $json = json_encode($document, JSON_THROW_ON_ERROR);
+        $json = $this->encodeObject($document);
         $resultJson = $this->driver->insert($this->name, $json);
 
         return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
@@ -130,10 +130,60 @@ class Collection
      */
     public function update(string $id, array $data): bool
     {
-        $json = json_encode($data, JSON_THROW_ON_ERROR);
+        $json = $this->encodeObject($data);
         $this->driver->update($this->name, $id, $json);
 
         return true;
+    }
+
+    /**
+     * Change some fields of a document, keeping the others. Atomic across processes.
+     *
+     * @param string $id        Document id
+     * @param array  $fields    Fields to set (`id` is ignored)
+     * @param bool   $onlyEmpty Only fill fields that are missing or null
+     *
+     * @return array The resulting document
+     *
+     * @throws AnvilDbException If the document does not exist or the result is invalid
+     * @throws \JsonException   If encoding fails
+     *
+     * ```php
+     * $users->patch($id, ['phone' => '600000000'], onlyEmpty: true);
+     * ```
+     */
+    public function patch(string $id, array $fields, bool $onlyEmpty = false): array
+    {
+        $resultJson = $this->driver->patch($this->name, $id, $this->encodeObject($fields), $onlyEmpty);
+
+        return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * Update the document whose fields equal `$match`, or insert one made of
+     * `$match` and `$fields`. Atomic across processes.
+     *
+     * @param array $match  Field => value pairs identifying the document
+     * @param array $fields Fields to set
+     *
+     * @return array The resulting document
+     *
+     * @throws AnvilDbException If several documents match, `$match` is empty or the result is invalid
+     * @throws \JsonException   If encoding fails
+     *
+     * ```php
+     * $mails->upsert(['account' => 'a@b.com', 'uid' => 7], ['subject' => 'Hi']);
+     * ```
+     */
+    public function upsert(array $match, array $fields = []): array
+    {
+        $resultJson = $this->driver->upsert(
+            $this->name,
+            $this->encodeObject($match),
+            $this->encodeObject($fields),
+        );
+
+        return json_decode($resultJson, true, 512, JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -493,9 +543,9 @@ class Collection
      *
      * @see dropIndex() To remove an existing index
      */
-    public function createIndex(string $field, string $type = 'hash'): void
+    public function createIndex(string|array $field, string $type = 'hash'): void
     {
-        $this->driver->createIndex($this->name, $field, $type);
+        $this->driver->createIndex($this->name, implode(',', (array) $field), $type);
     }
 
     /**
@@ -509,9 +559,9 @@ class Collection
      *
      * @see createIndex() To create an index
      */
-    public function dropIndex(string $field): void
+    public function dropIndex(string|array $field): void
     {
-        $this->driver->dropIndex($this->name, $field);
+        $this->driver->dropIndex($this->name, implode(',', (array) $field));
     }
 
     /**
@@ -684,6 +734,14 @@ class Collection
 
         fclose($fp);
         return $total;
+    }
+
+    /**
+     * Encode a document, keeping an empty array as `{}` rather than `[]`.
+     */
+    private function encodeObject(array $data): string
+    {
+        return json_encode($data ?: new \stdClass(), JSON_THROW_ON_ERROR);
     }
 
     private function castValue(string $val): mixed

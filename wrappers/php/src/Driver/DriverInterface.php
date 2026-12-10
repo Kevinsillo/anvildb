@@ -82,6 +82,18 @@ interface DriverInterface
     public function update(string $collection, string $id, string $jsonDoc): void;
 
     /**
+     * Merge fields into a document and return the result.
+     *
+     * @param bool $onlyEmpty Only fill fields that are missing or null
+     */
+    public function patch(string $collection, string $id, string $jsonPatch, bool $onlyEmpty): string;
+
+    /**
+     * Update the document matching `$jsonMatch` or insert one, and return it.
+     */
+    public function upsert(string $collection, string $jsonMatch, string $jsonDoc): string;
+
+    /**
      * Delete a document by its ID.
      */
     public function delete(string $collection, string $id): void;
@@ -223,4 +235,9 @@ interface DriverInterface
      * @return array<string> Warning messages
      */
     public function getWarnings(): array;
+
+    /**
+     * Driver identifier: `ffi` or `process`.
+     */
+    public function name(): string;
 }

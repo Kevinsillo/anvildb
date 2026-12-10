@@ -318,4 +318,15 @@ interface AnvilDbFFI
      * @param string|\FFI\CData $ptr Pointer returned by a query/insert/error function
      */
     public function anvildb_free_string(string|\FFI\CData $ptr): void;
+
+    /** @return \FFI\CData|string|null Why the last open failed */
+    public function anvildb_open_error();
+
+    public function anvildb_open_error_code(): int;
+
+    /** @return \FFI\CData|string|null JSON of the resulting document */
+    public function anvildb_patch(\FFI\CData $handle, string $collection, string $id, string $jsonPatch, int $onlyEmpty);
+
+    /** @return \FFI\CData|string|null JSON of the resulting document */
+    public function anvildb_upsert(\FFI\CData $handle, string $collection, string $jsonMatch, string $jsonDoc);
 }

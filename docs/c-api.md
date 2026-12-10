@@ -26,6 +26,10 @@ void anvildb_close(AnvilDbHandle handle);
 
 // Flush all pending write buffers, then close.
 void anvildb_shutdown(AnvilDbHandle handle);
+
+// Why the last anvildb_open of this thread failed. Caller must free the message.
+const char* anvildb_open_error(void);
+int32_t anvildb_open_error_code(void);
 ```
 
 ## Collections
@@ -58,6 +62,14 @@ int32_t anvildb_delete(AnvilDbHandle handle, const char* collection, const char*
 // Bulk insert. json_docs is a JSON array. Returns a JSON array of inserted documents.
 // Caller must free. Returns NULL on error.
 const char* anvildb_bulk_insert(AnvilDbHandle handle, const char* collection, const char* json_docs);
+
+// Merge fields into a document. With only_empty != 0, only missing or null fields are set.
+// Returns the resulting document (caller must free), or NULL on error.
+const char* anvildb_patch(AnvilDbHandle handle, const char* collection, const char* id, const char* json_patch, int32_t only_empty);
+
+// Update the document whose fields equal json_match, or insert one.
+// Returns the resulting document (caller must free), or NULL on error.
+const char* anvildb_upsert(AnvilDbHandle handle, const char* collection, const char* json_match, const char* json_doc);
 ```
 
 ## Bulk Mutations

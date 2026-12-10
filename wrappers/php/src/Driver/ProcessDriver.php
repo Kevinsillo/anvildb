@@ -33,6 +33,11 @@ class ProcessDriver implements DriverInterface
         $this->terminateProcess();
     }
 
+    public function name(): string
+    {
+        return 'process';
+    }
+
     // -----------------------------------------------------------------------
     // Lifecycle
     // -----------------------------------------------------------------------
@@ -148,6 +153,29 @@ class ProcessDriver implements DriverInterface
             'id' => $id,
             'document' => $jsonDoc,
         ]);
+    }
+
+    public function patch(string $collection, string $id, string $jsonPatch, bool $onlyEmpty): string
+    {
+        $response = $this->send('patch', [
+            'collection' => $collection,
+            'id' => $id,
+            'document' => $jsonPatch,
+            'only_empty' => $onlyEmpty,
+        ]);
+
+        return json_encode($response['data'], JSON_THROW_ON_ERROR);
+    }
+
+    public function upsert(string $collection, string $jsonMatch, string $jsonDoc): string
+    {
+        $response = $this->send('upsert', [
+            'collection' => $collection,
+            'match' => $jsonMatch,
+            'document' => $jsonDoc,
+        ]);
+
+        return json_encode($response['data'], JSON_THROW_ON_ERROR);
     }
 
     public function delete(string $collection, string $id): void
@@ -344,7 +372,7 @@ class ProcessDriver implements DriverInterface
 
         if (!($response['ok'] ?? false)) {
             $errorMsg = $response['error'] ?? 'Unknown engine error';
-            throw new AnvilDbException($errorMsg);
+            throw new AnvilDbException($errorMsg, (int) ($response['error_code'] ?? 0));
         }
 
         return $response;

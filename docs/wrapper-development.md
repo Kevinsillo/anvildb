@@ -160,6 +160,8 @@ One JSON object per line on stdout:
 | `update` | `collection`, `id`, `document` (JSON string) | `null` |
 | `delete` | `collection`, `id` | `null` |
 | `bulk_insert` | `collection`, `documents` (JSON string) | `[...docs...]` |
+| `patch` | `collection`, `id`, `document` (JSON string), `only_empty?` (bool) | `{...doc...}` |
+| `upsert` | `collection`, `match` (JSON string), `document` (JSON string) | `{...doc...}` |
 | `update_where` | `collection`, `filter` (JSON string), `document` (JSON string) | `5` (affected count) |
 | `delete_where` | `collection`, `filter` (JSON string) | `3` (deleted count) |
 | `query` | `spec` (JSON string) | `[...results...]` |

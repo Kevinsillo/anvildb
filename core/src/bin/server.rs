@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use anvildb::engine::Engine;
-use anvildb::ffi::parse_hex_key;
+use anvildb::error::DbResult;
+use anvildb::ffi::{parse_hex_key, parse_optional_key};
 
 // ---------------------------------------------------------------------------
 // Protocol types
@@ -99,6 +100,8 @@ fn dispatch(engine: &mut Option<Engine>, req: &Request) -> Response {
         "find_by_id" => with_engine(engine, |eng| cmd_find_by_id(eng, &req.params)),
         "update" => with_engine(engine, |eng| cmd_update(eng, &req.params)),
         "delete" => with_engine(engine, |eng| cmd_delete(eng, &req.params)),
+        "patch" => with_engine(engine, |eng| cmd_patch(eng, &req.params)),
+        "upsert" => with_engine(engine, |eng| cmd_upsert(eng, &req.params)),
         "bulk_insert" => with_engine(engine, |eng| cmd_bulk_insert(eng, &req.params)),
         "query" => with_engine(engine, |eng| cmd_query(eng, &req.params)),
         "count" => with_engine(engine, |eng| cmd_count(eng, &req.params)),
@@ -138,7 +141,10 @@ fn cmd_open(engine: &mut Option<Engine>, params: &Value) -> Response {
         Err(e) => return Response::err(e, -1, vec![]),
     };
 
-    let key = param_str_opt(params, "encryption_key").and_then(parse_hex_key);
+    let key = match parse_optional_key(param_str_opt(params, "encryption_key")) {
+        Ok(k) => k,
+        Err(e) => return Response::err(e.to_string(), e.code(), vec![]),
+    };
 
     match Engine::open(path, key.as_ref()) {
         Ok(eng) => {
@@ -247,6 +253,43 @@ fn cmd_update(eng: &Engine, params: &Value) -> Response {
 
     match eng.update(collection, id, document) {
         Ok(()) => Response::ok_null(drain_warnings(eng)),
+        Err(e) => Response::err(e.to_string(), e.code(), drain_warnings(eng)),
+    }
+}
+
+fn cmd_patch(eng: &Engine, params: &Value) -> Response {
+    let (collection, id, patch) = match (
+        param_str(params, "collection"),
+        param_str(params, "id"),
+        param_str(params, "document"),
+    ) {
+        (Ok(c), Ok(i), Ok(d)) => (c, i, d),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return Response::err(e, -1, vec![]),
+    };
+    let only_empty = params
+        .get("only_empty")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    document_response(eng, eng.patch(collection, id, patch, only_empty))
+}
+
+fn cmd_upsert(eng: &Engine, params: &Value) -> Response {
+    let (collection, criteria, doc) = match (
+        param_str(params, "collection"),
+        param_str(params, "match"),
+        param_str(params, "document"),
+    ) {
+        (Ok(c), Ok(m), Ok(d)) => (c, m, d),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return Response::err(e, -1, vec![]),
+    };
+
+    document_response(eng, eng.upsert(collection, criteria, doc))
+}
+
+fn document_response(eng: &Engine, result: DbResult<Value>) -> Response {
+    match result {
+        Ok(doc) => Response::ok(doc, drain_warnings(eng)),
         Err(e) => Response::err(e.to_string(), e.code(), drain_warnings(eng)),
     }
 }

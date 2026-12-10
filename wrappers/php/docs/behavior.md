@@ -1,0 +1,96 @@
+# Behavior and limitations
+
+What AnvilDB does and does not do.
+
+- [Limitations](#limitations)
+- [Collections and documents](#collections-and-documents)
+- [Queries](#queries)
+- [Schema and indexes](#schema-and-indexes)
+- [Concurrency and durability](#concurrency-and-durability)
+- [Drivers and deployment](#drivers-and-deployment)
+- [Storage](#storage)
+
+## Limitations
+
+- No transactions: each operation is atomic on its own, but two operations (or two collections) cannot be committed together.
+- No schema migrations or schema versioning.
+- A schema checks types only; there are no required fields.
+- Indexes enforce uniqueness but do not speed up queries: queries scan the collection.
+- Each write rewrites the whole collection file.
+- Collections are held entirely in memory. There is no hard size limit.
+- No command-line tool to inspect a database (see [Storage](#storage)).
+
+## Collections and documents
+
+| Case | Behavior |
+|------|----------|
+| `createCollection()` on an existing collection | Throws (`COLLECTION_ALREADY_EXISTS`). To create if missing, check `listCollections()` or catch that code |
+| `collection('x')` for a missing collection | Returns a handle; the first operation on it throws (`COLLECTION_NOT_FOUND`) |
+| Collection names | Cannot be empty, start with `.` or contain `/` or `\` |
+| `find()` of a missing id | Returns `null` |
+| `update()`, `patch()`, `delete()` of a missing id | Throws (`DOCUMENT_NOT_FOUND`) |
+| Documents | Associative arrays. A list such as `['a', 'b']` is rejected |
+| `null` values | Stored and returned as `null` |
+| Ids | Random UUID v4 unless you provide `id`. They are not sortable by time |
+| Order without `orderBy` | Insertion order. Updating a document keeps its place |
+
+## Queries
+
+- `where('f', '=', null)` matches documents where `f` is `null` **or** absent. `where('f', '!=', null)` matches those with a value. There is no way to match only one of "absent" and "`null`".
+- String comparisons, `contains` included, are case-sensitive.
+- `<`, `>`, `between` compare number with number or string with string. Dates stored as ISO 8601 text (`2026-01-31T09:00:00`) therefore compare correctly.
+- Filters apply to top-level fields only; there is no syntax for nested fields. `contains` also checks whether an array holds a value.
+
+## Schema and indexes
+
+- Schema and index declarations are saved with the collection and apply to every process.
+- A schema validates later writes, not documents already stored.
+- A unique index treats `null` as a value: two documents with `f => null` collide. Documents **without** the field are not constrained.
+- Values of different types do not collide (`1` and `"1"` are different keys).
+- A unique index can span several fields: `createIndex(['account', 'mailbox', 'uid'], 'unique')`. Field names cannot contain commas.
+- `createIndex(..., 'unique')` on data that already has duplicates throws and creates nothing.
+
+## Concurrency and durability
+
+- Several processes can use the same data directory.
+- Writes are serialized with an exclusive lock on `<dataPath>/.lock`; a writer waits until it is free.
+- Reads take no lock and see the latest data written to disk.
+- `patch()`, `upsert()`, `bulkInsert()` and `where(...)->update()` are atomic. A `find()` followed by `update()` is not: another process can write in between, so prefer `patch()`.
+- By default every write is on disk (handed to the operating system) when the call returns. There is no `fsync`, so a power failure can lose recent writes.
+- Files are replaced atomically: a process killed mid-write leaves the previous version.
+- With `configureBuffer($maxDocs > 1)`, writes are kept in memory until flushed. The lock is held meanwhile, and a killed process loses them. `close()`, `shutdown()` and normal script end flush.
+- Interrupting `encrypt()` or `decrypt()` can leave files in mixed state: back up first.
+- The lock relies on the filesystem; network filesystems may not honor it.
+
+## Drivers and deployment
+
+| Driver | Needs |
+|--------|-------|
+| `ffi` | FFI extension. With the default `ffi.enable=preload` it works in CLI (cron included) and preloaded files; web requests need `ffi.enable=true` |
+| `process` | `proc_open` not listed in `disable_functions`. Starts one `anvildb-server` per `AnvilDb` instance, which ends on `close()` or when the object is destroyed |
+
+- `ffi` is used when available, otherwise `process`, without notice. `getDriverName()` tells which one is in use.
+- Environment variables: `ANVILDB_DRIVER` (`ffi` or `process`) forces a driver; `ANVILDB_LIB_PATH` and `ANVILDB_BIN_PATH` point to a library or server binary elsewhere.
+- Binaries included: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `aarch64-darwin`, `x86_64-windows`.
+- `anvildb-server` needs the execute bit. If your deployment drops it, run `chmod +x lib/*/anvildb-server`.
+- Every user that writes to a database needs write permission on its directory and subdirectories.
+
+## Storage
+
+| Path | Content |
+|------|---------|
+| `metadata.json` | Format version and whether the database is encrypted |
+| `collections/<name>.anvil` | One JSON document per line, compressed with raw deflate, then AES-256-GCM if encrypted (12-byte nonce first) |
+| `collections/<name>.def` | Schema and index declarations (JSON) |
+| `indexes/` | Index snapshots, not read back |
+| `.lock` | Write lock, always empty |
+
+To inspect an unencrypted collection without PHP:
+
+```bash
+python3 -c "import zlib,sys; print(zlib.decompress(open(sys.argv[1],'rb').read(), -15).decode())" data/collections/users.anvil
+```
+
+**Backups.** Copying a database in use is safe per file, since files are replaced atomically, but different collections may be captured at different moments. Stop writers for a consistent copy, and flush first if buffering.
+
+**Versions.** While in 0.x, minor versions may contain breaking changes. Older `.json` and `.ndjson` collections are converted on open. Databases from 0.7 and earlier did not save schemas or indexes: declare them again once.

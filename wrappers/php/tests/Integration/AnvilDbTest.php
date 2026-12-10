@@ -427,4 +427,105 @@ class AnvilDbTest extends TestCase
         $this->expectException(AnvilDbException::class);
         $db->createCollection('should_fail');
     }
+
+    public function testPatchAndUpsert(): void
+    {
+        $db = new \AnvilDb\AnvilDb($this->freshDir());
+        $db->createCollection('c');
+        $c = $db->collection('c');
+        $id = $c->insert(['a' => 'keep', 'b' => null])['id'];
+
+        $patched = $c->patch($id, ['a' => 'new', 'b' => 2], onlyEmpty: true);
+        $this->assertSame('keep', $patched['a']);
+        $this->assertSame(2, $patched['b']);
+        $this->assertSame($patched, $c->patch($id, []));
+
+        $first = $c->upsert(['uid' => 7], ['state' => 'new']);
+        $second = $c->upsert(['uid' => 7], ['state' => 'read']);
+        $this->assertSame($first['id'], $second['id']);
+        $this->assertSame('read', $second['state']);
+        $this->assertSame(2, $c->count());
+    }
+
+    public function testCompositeUniqueIndex(): void
+    {
+        $db = new \AnvilDb\AnvilDb($this->freshDir());
+        $db->createCollection('c');
+        $c = $db->collection('c');
+        $c->createIndex(['agency', 'ref'], 'unique');
+        $c->insert(['agency' => 'a', 'ref' => 'X']);
+        $c->insert(['agency' => 'b', 'ref' => 'X']);
+
+        $this->expectExceptionCode(\AnvilDb\Exception\AnvilDbException::DUPLICATE_KEY);
+        $c->insert(['agency' => 'a', 'ref' => 'X']);
+    }
+
+    public function testListDocumentIsRejectedWithoutCrashing(): void
+    {
+        $db = new \AnvilDb\AnvilDb($this->freshDir());
+        $db->createCollection('c');
+        $c = $db->collection('c');
+
+        try {
+            $c->insert(['a', 'b']);
+            $this->fail('A list is not a document');
+        } catch (\AnvilDb\Exception\AnvilDbException $e) {
+            $this->assertSame(\AnvilDb\Exception\AnvilDbException::VALIDATION, $e->getCode());
+        }
+
+        $this->assertArrayHasKey('id', $c->insert([]));
+    }
+
+    public function testFindDistinguishesMissingDocumentFromMissingCollection(): void
+    {
+        $db = new \AnvilDb\AnvilDb($this->freshDir());
+        $db->createCollection('c');
+        $this->assertNull($db->collection('c')->find('nope'));
+
+        $this->expectExceptionCode(\AnvilDb\Exception\AnvilDbException::COLLECTION_NOT_FOUND);
+        $db->collection('nope')->find('x');
+    }
+
+    public function testOpenFailureExplainsWhy(): void
+    {
+        $this->expectExceptionMessage('64-character hex string');
+        new \AnvilDb\AnvilDb($this->freshDir(), 'not-a-key');
+    }
+
+    public function testDriverNameMatchesSelection(): void
+    {
+        $db = new \AnvilDb\AnvilDb($this->freshDir());
+
+        $this->assertSame(getenv('ANVILDB_DRIVER') ?: 'ffi', $db->getDriverName());
+    }
+
+    private function freshDir(): string
+    {
+        $dir = sys_get_temp_dir() . '/anvildb_it_' . bin2hex(random_bytes(6));
+        $this->extraDirs[] = $dir;
+
+        return $dir;
+    }
+
+    /** @var list<string> */
+    private array $extraDirs = [];
+
+    /** @after */
+    protected function removeExtraDirs(): void
+    {
+        foreach ($this->extraDirs as $dir) {
+            if (!is_dir($dir)) {
+                continue;
+            }
+            $files = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::CHILD_FIRST,
+            );
+            foreach ($files as $file) {
+                $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+            }
+            rmdir($dir);
+        }
+        $this->extraDirs = [];
+    }
 }

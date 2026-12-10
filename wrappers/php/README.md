@@ -4,7 +4,7 @@
 
 <p align="center"><strong>High-performance embedded JSON database for PHP.</strong></p>
 
-<p align="center">Zero external dependencies. No extensions required. Just PHP and raw speed.</p>
+<p align="center">Zero external dependencies. No extensions required. Safe with several processes.</p>
 
 ---
 
@@ -14,7 +14,7 @@
 
 ### Optional
 
-- **FFI extension** (`ffi.enable=true` in php.ini) — enables the FFI driver for maximum performance. Without it, the wrapper automatically falls back to the process driver (`anvildb-server` binary via `proc_open`), which works on any PHP installation with no extensions.
+- **FFI extension** — enables the FFI driver for maximum performance (web requests need `ffi.enable=true`; CLI works with the default). Without it, the wrapper falls back to the process driver (`anvildb-server` binary via `proc_open`). See [drivers](docs/behavior.md#drivers-and-deployment).
 
 ## Installation
 
@@ -29,7 +29,7 @@ Add the repository and require the package in your `composer.json`:
         }
     ],
     "require": {
-        "kevinsillo/anvildb": "v0.6.0"
+        "kevinsillo/anvildb": "^0.8"
     }
 }
 ```
@@ -40,7 +40,7 @@ Then run:
 composer update
 ```
 
-The package includes precompiled binaries for all supported platforms. No Rust toolchain needed.
+The package includes precompiled binaries for Linux (x86_64, aarch64), macOS (x86_64, aarch64) and Windows (x86_64). No Rust toolchain needed.
 
 ## Quick Start
 
@@ -57,8 +57,9 @@ $users = $db->collection('users');
 // Insert — returns document with auto-generated UUID
 $user = $users->insert(['name' => 'Kevin', 'role' => 'admin', 'age' => 30]);
 
-// Find, update, delete by ID
+// Find, patch, replace, delete by ID
 $found = $users->find($user['id']);
+$users->patch($user['id'], ['city' => 'Madrid']); // keeps the other fields
 $users->update($user['id'], ['name' => 'Kevin', 'role' => 'admin', 'age' => 31]);
 $users->delete($user['id']);
 
@@ -68,6 +69,9 @@ $admins = $users->where('role', '=', 'admin')
     ->orderBy('name', 'asc')
     ->limit(10)
     ->get();
+
+// Insert or update by key
+$users->upsert(['email' => 'ana@example.com'], ['name' => 'Ana']);
 
 // Update/delete by filter
 $users->where('role', '=', 'viewer')->update(['role' => 'contributor']);
@@ -79,9 +83,10 @@ $db->close();
 ## Documentation
 
 - [Examples](docs/examples.md) — practical examples for every feature (queries, joins, aggregations, indexes, schemas, encryption, CSV, buffering)
+- [Behavior and limitations](docs/behavior.md) — what it does and does not do: concurrency, nulls, indexes, drivers, storage
 - [API Reference](docs/api-reference.md) — full API for AnvilDb, Collection, QueryBuilder, Exceptions
 - [AnvilDB Core](https://github.com/kevinsillo/anvildb) — main repository with architecture docs and contributing guide
 
 ## License
 
-[MIT](https://github.com/kevinsillo/anvildb/blob/main/LICENCE)
+[MIT](LICENCE)

@@ -21,6 +21,11 @@ class FFIDriver implements DriverInterface
         $this->ffi = Bridge::get();
     }
 
+    public function name(): string
+    {
+        return 'ffi';
+    }
+
     // -----------------------------------------------------------------------
     // Lifecycle
     // -----------------------------------------------------------------------
@@ -30,7 +35,13 @@ class FFIDriver implements DriverInterface
         $handle = $this->ffi->anvildb_open($dataPath, $encryptionKey);
 
         if ($handle === null) {
-            throw new FFIException('Failed to open AnvilDb engine');
+            $error = $this->ffi->anvildb_open_error();
+            $reason = $error === null ? 'Unknown error' : $this->ptrToString($error);
+
+            throw new FFIException(
+                "Failed to open AnvilDb engine: {$reason}",
+                $this->ffi->anvildb_open_error_code(),
+            );
         }
 
         $this->handle = $handle;
@@ -62,7 +73,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_create_collection($this->handle, $name);
 
         if ($result < 0) {
-            throw new AnvilDbException('Failed to create collection: ' . $this->getLastError());
+            throw $this->engineError('Failed to create collection: ');
         }
     }
 
@@ -72,7 +83,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_drop_collection($this->handle, $name);
 
         if ($result < 0) {
-            throw new AnvilDbException('Failed to drop collection: ' . $this->getLastError());
+            throw $this->engineError('Failed to drop collection: ');
         }
     }
 
@@ -82,7 +93,7 @@ class FFIDriver implements DriverInterface
         $resultPtr = $this->ffi->anvildb_list_collections($this->handle);
 
         if ($resultPtr === null) {
-            return '[]';
+            throw $this->engineError();
         }
 
         return $this->ptrToString($resultPtr);
@@ -98,7 +109,7 @@ class FFIDriver implements DriverInterface
         $resultPtr = $this->ffi->anvildb_insert($this->handle, $collection, $jsonDoc);
 
         if ($resultPtr === null) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
 
         return $this->ptrToString($resultPtr);
@@ -110,7 +121,12 @@ class FFIDriver implements DriverInterface
         $resultPtr = $this->ffi->anvildb_find_by_id($this->handle, $collection, $id);
 
         if ($resultPtr === null) {
-            return null;
+            $error = $this->engineError();
+            if ($error->getCode() === AnvilDbException::DOCUMENT_NOT_FOUND) {
+                return null;
+            }
+
+            throw $error;
         }
 
         return $this->ptrToString($resultPtr);
@@ -122,8 +138,32 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_update($this->handle, $collection, $id, $jsonDoc);
 
         if ($result < 0) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
+    }
+
+    public function patch(string $collection, string $id, string $jsonPatch, bool $onlyEmpty): string
+    {
+        $this->ensureOpen();
+        $resultPtr = $this->ffi->anvildb_patch($this->handle, $collection, $id, $jsonPatch, (int) $onlyEmpty);
+
+        if ($resultPtr === null) {
+            throw $this->engineError();
+        }
+
+        return $this->ptrToString($resultPtr);
+    }
+
+    public function upsert(string $collection, string $jsonMatch, string $jsonDoc): string
+    {
+        $this->ensureOpen();
+        $resultPtr = $this->ffi->anvildb_upsert($this->handle, $collection, $jsonMatch, $jsonDoc);
+
+        if ($resultPtr === null) {
+            throw $this->engineError();
+        }
+
+        return $this->ptrToString($resultPtr);
     }
 
     public function delete(string $collection, string $id): void
@@ -132,7 +172,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_delete($this->handle, $collection, $id);
 
         if ($result < 0) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
     }
 
@@ -142,7 +182,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_update_where($this->handle, $collection, $jsonFilter, $jsonDoc);
 
         if ($result < 0) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
 
         return (int) $result;
@@ -154,7 +194,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_delete_where($this->handle, $collection, $jsonFilter);
 
         if ($result < 0) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
 
         return (int) $result;
@@ -166,7 +206,7 @@ class FFIDriver implements DriverInterface
         $resultPtr = $this->ffi->anvildb_bulk_insert($this->handle, $collection, $jsonDocs);
 
         if ($resultPtr === null) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
 
         return $this->ptrToString($resultPtr);
@@ -182,7 +222,7 @@ class FFIDriver implements DriverInterface
         $resultPtr = $this->ffi->anvildb_query($this->handle, $jsonQuerySpec);
 
         if ($resultPtr === null) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
 
         return $this->ptrToString($resultPtr);
@@ -194,7 +234,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_count($this->handle, $collection, $jsonFilter);
 
         if ($result < 0) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
 
         return (int) $result;
@@ -210,7 +250,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_create_index($this->handle, $collection, $field, $indexType);
 
         if ($result < 0) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
     }
 
@@ -220,7 +260,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_drop_index($this->handle, $collection, $field);
 
         if ($result < 0) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
     }
 
@@ -234,7 +274,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_set_schema($this->handle, $collection, $jsonSchema);
 
         if ($result < 0) {
-            throw new AnvilDbException($this->getLastError());
+            throw $this->engineError();
         }
     }
 
@@ -248,7 +288,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_flush($this->handle);
 
         if ($result < 0) {
-            throw new AnvilDbException('Failed to flush: ' . $this->getLastError());
+            throw $this->engineError('Failed to flush: ');
         }
     }
 
@@ -258,7 +298,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_flush_collection($this->handle, $collection);
 
         if ($result < 0) {
-            throw new AnvilDbException('Failed to flush collection: ' . $this->getLastError());
+            throw $this->engineError('Failed to flush collection: ');
         }
     }
 
@@ -268,7 +308,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_configure_buffer($this->handle, $maxDocs, $flushIntervalSecs);
 
         if ($result < 0) {
-            throw new AnvilDbException('Failed to configure buffer: ' . $this->getLastError());
+            throw $this->engineError('Failed to configure buffer: ');
         }
     }
 
@@ -282,7 +322,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_encrypt($this->handle, $key);
 
         if ($result < 0) {
-            throw new AnvilDbException('Failed to encrypt: ' . $this->getLastError());
+            throw $this->engineError('Failed to encrypt: ');
         }
     }
 
@@ -292,7 +332,7 @@ class FFIDriver implements DriverInterface
         $result = $this->ffi->anvildb_decrypt($this->handle, $key);
 
         if ($result < 0) {
-            throw new AnvilDbException('Failed to decrypt: ' . $this->getLastError());
+            throw $this->engineError('Failed to decrypt: ');
         }
     }
 
@@ -337,6 +377,14 @@ class FFIDriver implements DriverInterface
         if ($this->handle === null) {
             throw new AnvilDbException('AnvilDb instance is not open');
         }
+    }
+
+    private function engineError(string $prefix = ''): AnvilDbException
+    {
+        // The code must be read too, so that it does not outlive its message
+        $code = $this->ffi->anvildb_last_error_code($this->handle);
+
+        return new AnvilDbException($prefix . $this->getLastError(), $code);
     }
 
     private function getLastError(): string

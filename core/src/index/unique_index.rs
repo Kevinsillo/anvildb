@@ -9,10 +9,21 @@ use crate::error::{DbError, DbResult};
 use crate::index::hash_index::value_to_index_key;
 use crate::storage::codec;
 
-/// A unique index enforces that no two documents share the same value for a field.
-/// Maps field values (as strings) to a single document position.
+/// JSON keeps types apart: `1`, `"1"`, `null` and `"null"` are different keys.
+fn encode_key(values: &[&Value]) -> String {
+    values
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// A unique index enforces that no two documents share the same value for a
+/// field, or the same combination of values for several fields.
+/// Maps those values to a single document position.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UniqueIndex {
+    /// Name of the index: a field, or several separated by commas.
     pub field: String,
     pub entries: HashMap<String, usize>,
 }
@@ -25,45 +36,52 @@ impl UniqueIndex {
         }
     }
 
+    fn fields(&self) -> impl Iterator<Item = &str> {
+        self.field.split(',')
+    }
+
+    /// Key of a document, or `None` if it lacks any of the indexed fields
+    /// (such documents are not constrained). `null` is a value like any other.
+    fn key_of(&self, doc: &Value) -> Option<String> {
+        let values: Option<Vec<&Value>> = self.fields().map(|f| doc.get(f)).collect();
+        values.map(|values| encode_key(&values))
+    }
+
     /// Rebuild the index from scratch. Returns an error if duplicates are found.
     pub fn rebuild(&mut self, docs: &[Value]) -> DbResult<()> {
         self.entries.clear();
-        for (i, doc) in docs.iter().enumerate() {
-            if let Some(val) = doc.get(&self.field) {
-                let key = value_to_index_key(val);
-                if self.entries.contains_key(&key) {
-                    return Err(DbError::DuplicateKey(self.field.clone(), key));
-                }
-                self.entries.insert(key, i);
+        for (pos, doc) in docs.iter().enumerate() {
+            self.check(doc, None)?;
+            self.insert(doc, pos);
+        }
+        Ok(())
+    }
+
+    /// Check that `doc` would not duplicate another document's key.
+    /// `own_pos` is the position `doc` replaces, if it is an update.
+    pub fn check(&self, doc: &Value, own_pos: Option<usize>) -> DbResult<()> {
+        match self.key_of(doc).and_then(|key| self.entries.get(&key)) {
+            Some(&pos) if Some(pos) != own_pos => {
+                let values: Vec<String> = self
+                    .fields()
+                    .filter_map(|f| doc.get(f).map(value_to_index_key))
+                    .collect();
+                Err(DbError::DuplicateKey(self.field.clone(), values.join(", ")))
             }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
-    /// Check if inserting a value would violate uniqueness.
-    pub fn check_unique(&self, value: &Value) -> DbResult<()> {
-        let key = value_to_index_key(value);
-        if self.entries.contains_key(&key) {
-            return Err(DbError::DuplicateKey(self.field.clone(), key));
+    /// Register a document already checked with [`UniqueIndex::check`].
+    pub fn insert(&mut self, doc: &Value, pos: usize) {
+        if let Some(key) = self.key_of(doc) {
+            self.entries.insert(key, pos);
         }
-        Ok(())
     }
 
-    /// Check uniqueness allowing a specific position (for updates).
-    pub fn check_unique_except(&self, value: &Value, except_pos: usize) -> DbResult<()> {
-        let key = value_to_index_key(value);
-        if let Some(&pos) = self.entries.get(&key) {
-            if pos != except_pos {
-                return Err(DbError::DuplicateKey(self.field.clone(), key));
-            }
-        }
-        Ok(())
-    }
-
-    /// Look up a document position by exact field value.
+    /// Look up a document position by value, for single-field indexes.
     pub fn lookup(&self, value: &Value) -> Option<usize> {
-        let key = value_to_index_key(value);
-        self.entries.get(&key).copied()
+        self.entries.get(&encode_key(&[value])).copied()
     }
 
     /// Persist the index to disk (compressed, optionally encrypted).
@@ -109,4 +127,57 @@ fn index_path(data_path: &str, collection: &str, field: &str) -> std::path::Path
     Path::new(data_path)
         .join("indexes")
         .join(format!("{}_{}.idx.anvil", collection, field))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn index_over(field: &str, docs: &[Value]) -> UniqueIndex {
+        let mut idx = UniqueIndex::new(field);
+        idx.rebuild(docs).unwrap();
+        idx
+    }
+
+    #[test]
+    fn values_of_different_types_do_not_collide() {
+        let idx = index_over("r", &[json!({"r": 1}), json!({"r": null})]);
+
+        assert!(idx.check(&json!({"r": "1"}), None).is_ok());
+        assert!(idx.check(&json!({"r": "null"}), None).is_ok());
+        assert!(idx.check(&json!({"r": 1}), None).is_err());
+        assert!(idx.check(&json!({"r": null}), None).is_err());
+    }
+
+    #[test]
+    fn composite_key_only_collides_when_all_fields_match() {
+        let idx = index_over("a,b", &[json!({"a": "x", "b": 1})]);
+
+        assert!(idx.check(&json!({"a": "x", "b": 2}), None).is_ok());
+        assert!(idx.check(&json!({"a": "y", "b": 1}), None).is_ok());
+        let error = idx.check(&json!({"a": "x", "b": 1}), None).unwrap_err();
+        assert_eq!(error.to_string(), "Duplicate key on field 'a,b': x, 1");
+    }
+
+    #[test]
+    fn composite_key_cannot_be_forged_with_separators() {
+        let idx = index_over("a,b", &[json!({"a": "x\",\"y", "b": "z"})]);
+
+        assert!(idx.check(&json!({"a": "x", "b": "y\",\"z"}), None).is_ok());
+    }
+
+    #[test]
+    fn documents_missing_a_field_are_not_constrained() {
+        let idx = index_over("a,b", &[json!({"a": "x"}), json!({"a": "x"})]);
+
+        assert!(idx.entries.is_empty());
+    }
+
+    #[test]
+    fn a_document_does_not_collide_with_itself() {
+        let idx = index_over("r", &[json!({"r": "A"})]);
+
+        assert!(idx.check(&json!({"r": "A"}), Some(0)).is_ok());
+    }
 }

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="LICENCE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://www.php.net/"><img src="https://img.shields.io/badge/PHP-%3E%3D%208.1-8892BF.svg" alt="PHP Version"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-stable-orange.svg" alt="Rust"></a>
   <a href="https://github.com/Kevinsillo/anvildb/actions/workflows/tests.yml"><img src="https://github.com/Kevinsillo/anvildb/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
@@ -30,7 +30,8 @@ The goal was to have something fast for scaffolding projects and prototyping ide
 - **Compression** — all data compressed on disk (deflate), transparent to the API
 - **Encryption at rest** — optional AES-256-GCM, per-file nonce, key as hex string
 - **Lazy loading** — collections loaded on first access, not at startup
-- **In-memory indexes** (hash, unique, and range/BTreeMap) for sub-millisecond lookups
+- **Indexes** — unique constraints over one or several fields (hash and range indexes are declared but queries do not use them yet)
+- **Patch and upsert** — atomic partial updates
 - **Aggregations** — sum, avg, min, max, count with optional group_by
 - **CSV export/import** for data portability
 - **LRU cache** with automatic invalidation on writes

@@ -80,7 +80,7 @@ AnvilDB uses numeric error codes for programmatic error handling across FFI boun
 
 | Code | Error | Message format | Triggered by |
 |------|-------|----------------|--------------|
-| `1800` | `InvalidArgument` | `Invalid argument: {details}` | Any FFI function receiving invalid input |
+| `1800` | `InvalidArgument` | `Invalid argument: {details}` | `anvildb_open` (malformed key), invalid collection or index names, unknown index type |
 
 ### Generic FFI errors — `-1`
 

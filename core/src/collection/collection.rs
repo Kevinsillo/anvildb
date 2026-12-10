@@ -84,10 +84,8 @@ impl Collection {
         let pos = self.documents.len();
 
         // Check unique indexes
-        for (_, idx) in &self.unique_indexes {
-            if let Some(val) = doc.get(&idx.field) {
-                idx.check_unique(val)?;
-            }
+        for idx in self.unique_indexes.values() {
+            idx.check(&doc, None)?;
         }
 
         self.documents.push(doc.clone());
@@ -212,10 +210,8 @@ impl Collection {
         }
 
         // Check unique indexes (allowing same position)
-        for (_, idx) in &self.unique_indexes {
-            if let Some(val) = new_doc.get(&idx.field) {
-                idx.check_unique_except(val, pos)?;
-            }
+        for idx in self.unique_indexes.values() {
+            idx.check(&new_doc, Some(pos))?;
         }
 
         self.documents[pos] = new_doc;
@@ -297,11 +293,8 @@ impl Collection {
                 idx.entries.entry(key).or_default().push(pos);
             }
         }
-        for (_, idx) in &mut self.unique_indexes {
-            if let Some(val) = doc.get(&idx.field) {
-                let key = crate::index::hash_index::value_to_index_key(val);
-                idx.entries.insert(key, pos);
-            }
+        for idx in self.unique_indexes.values_mut() {
+            idx.insert(doc, pos);
         }
         for (_, idx) in &mut self.range_indexes {
             if let Some(val) = doc.get(&idx.field) {

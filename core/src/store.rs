@@ -101,6 +101,7 @@ impl Store {
         collections: &'a mut Collections,
         name: &str,
     ) -> DbResult<&'a mut Collection> {
+        manager::validate_name(name)?;
         let data = match fs::read(file_storage::collection_path(&self.data_path, name)) {
             Ok(data) => data,
             Err(e) if e.kind() == ErrorKind::NotFound => {

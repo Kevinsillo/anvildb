@@ -6,6 +6,8 @@ typedef void* AnvilDbHandle;
 AnvilDbHandle anvildb_open(const char* data_path, const char* encryption_key);
 void anvildb_close(AnvilDbHandle handle);
 void anvildb_shutdown(AnvilDbHandle handle);
+const char* anvildb_open_error(void);
+int32_t anvildb_open_error_code(void);
 
 // Collections
 int32_t anvildb_create_collection(AnvilDbHandle handle, const char* name);
@@ -18,6 +20,9 @@ const char* anvildb_find_by_id(AnvilDbHandle handle, const char* collection, con
 int32_t anvildb_update(AnvilDbHandle handle, const char* collection, const char* id, const char* json_doc);
 int32_t anvildb_delete(AnvilDbHandle handle, const char* collection, const char* id);
 const char* anvildb_bulk_insert(AnvilDbHandle handle, const char* collection, const char* json_docs);
+
+const char* anvildb_patch(AnvilDbHandle handle, const char* collection, const char* id, const char* json_patch, int32_t only_empty);
+const char* anvildb_upsert(AnvilDbHandle handle, const char* collection, const char* json_match, const char* json_doc);
 
 // Queries
 const char* anvildb_query(AnvilDbHandle handle, const char* json_query_spec);

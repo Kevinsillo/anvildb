@@ -5,6 +5,14 @@ use crate::index::range_index::RangeIndex;
 use crate::index::unique_index::UniqueIndex;
 use crate::storage::{codec, definition, file_storage};
 
+/// Names become file names, so they must not escape the data directory.
+pub fn validate_name(name: &str) -> DbResult<()> {
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', '\0']) {
+        return Err(DbError::InvalidArgument(format!("Invalid name: '{}'", name)));
+    }
+    Ok(())
+}
+
 /// Build a collection from the contents of its files.
 pub fn load_collection(name: &str, stamp: Stamp, key: Option<&[u8; 32]>) -> DbResult<Collection> {
     let mut col = Collection::new(name);
@@ -16,6 +24,7 @@ pub fn load_collection(name: &str, stamp: Stamp, key: Option<&[u8; 32]>) -> DbRe
 
 /// Create a new empty collection on disk.
 pub fn create_collection(data_path: &str, name: &str, key: Option<&[u8; 32]>) -> DbResult<Collection> {
+    validate_name(name)?;
     file_storage::ensure_collections_dir(data_path)?;
     let path = file_storage::collection_path(data_path, name);
     if path.exists() {
@@ -42,4 +51,19 @@ pub fn drop_collection(data_path: &str, name: &str) -> DbResult<()> {
     }
     definition::delete(data_path, name)?;
     file_storage::delete_collection_file(data_path, name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_cannot_escape_the_data_directory() {
+        for name in ["", ".hidden", "..", "../out", "a/b", "a\\b"] {
+            assert!(validate_name(name).is_err(), "{name:?} should be rejected");
+        }
+        for name in ["users", "user_orders", "log.2026", "años"] {
+            assert!(validate_name(name).is_ok(), "{name:?} should be accepted");
+        }
+    }
 }

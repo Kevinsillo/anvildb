@@ -11,7 +11,7 @@ use crate::error::{DbError, DbResult};
 use crate::index::hash_index::HashIndex;
 use crate::index::range_index::RangeIndex;
 use crate::index::unique_index::UniqueIndex;
-use crate::query::builder::{self, QuerySpec};
+use crate::query::builder::{self, Filter, QuerySpec};
 use crate::query::engine as qe;
 use crate::storage::file_storage;
 use crate::storage::lock::DbLock;
@@ -23,10 +23,50 @@ fn poisoned<T>(e: std::sync::PoisonError<T>) -> DbError {
     DbError::LockError(e.to_string())
 }
 
+/// Parse a document, which must be a JSON object.
+fn parse_document(json: &str) -> DbResult<Value> {
+    require_object(serde_json::from_str(json)?)
+}
+
+fn require_object(value: Value) -> DbResult<Value> {
+    if !value.is_object() {
+        return Err(DbError::ValidationError("Document must be a JSON object".into()));
+    }
+    Ok(value)
+}
+
 fn ensure_id(doc: &mut Value) {
     if doc.get("id").is_none() || doc["id"].is_null() {
         doc["id"] = Value::String(uuid::Uuid::new_v4().to_string());
     }
+}
+
+/// Copy the fields of `patch` into `doc`, except `id`. With `only_empty`, fields
+/// that already hold a value (present and not `null`) are left as they are.
+fn merge(doc: &mut Value, patch: &Value, only_empty: bool) {
+    if let (Some(base), Some(patch)) = (doc.as_object_mut(), patch.as_object()) {
+        for (field, value) in patch {
+            let keep = only_empty && base.get(field).is_some_and(|v| !v.is_null());
+            if field != "id" && !keep {
+                base.insert(field.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// Canonical name of an index: its fields without surrounding spaces, joined
+/// with commas. Only unique indexes can span several fields.
+fn index_name(fields: &str, composite_allowed: bool) -> DbResult<String> {
+    let parts: Vec<&str> = fields.split(',').map(str::trim).collect();
+    for part in &parts {
+        manager::validate_name(part)?;
+    }
+    if parts.len() > 1 && !composite_allowed {
+        return Err(DbError::InvalidArgument(
+            "Only unique indexes can span several fields".into(),
+        ));
+    }
+    Ok(parts.join(","))
 }
 
 fn save_indexes(col: &Collection, data_path: &str, key: Option<&[u8; 32]>) -> DbResult<()> {
@@ -288,6 +328,7 @@ impl Engine {
 
     /// Drop a collection.
     pub fn drop_collection(&self, name: &str) -> DbResult<()> {
+        manager::validate_name(name)?;
         self.store.exclusive(|| {
             manager::drop_collection(&self.data_path, name)?;
             self.store.buffer.remove_collection(name);
@@ -312,7 +353,7 @@ impl Engine {
 
     /// Insert a document into a collection.
     pub fn insert(&self, collection: &str, doc_json: &str) -> DbResult<Value> {
-        let mut doc: Value = serde_json::from_str(doc_json)?;
+        let mut doc = parse_document(doc_json)?;
         ensure_id(&mut doc);
 
         self.store.write(collection, |col| {
@@ -323,7 +364,8 @@ impl Engine {
 
     /// Bulk insert multiple documents: either all of them or none.
     pub fn bulk_insert(&self, collection: &str, docs_json: &str) -> DbResult<Vec<Value>> {
-        let mut docs: Vec<Value> = serde_json::from_str(docs_json)?;
+        let docs: Vec<Value> = serde_json::from_str(docs_json)?;
+        let mut docs = docs.into_iter().map(require_object).collect::<DbResult<Vec<_>>>()?;
         docs.iter_mut().for_each(ensure_id);
 
         self.store.write(collection, |col| {
@@ -344,7 +386,7 @@ impl Engine {
 
     /// Update a document by id.
     pub fn update(&self, collection: &str, id: &str, doc_json: &str) -> DbResult<()> {
-        let mut new_doc: Value = serde_json::from_str(doc_json)?;
+        let mut new_doc = parse_document(doc_json)?;
         new_doc["id"] = Value::String(id.to_string());
 
         self.store.write(collection, |col| {
@@ -353,6 +395,86 @@ impl Engine {
                 .ok_or_else(|| DbError::DocumentNotFound(id.to_string()))?;
             col.update(pos, new_doc)?;
             Ok(((), 1))
+        })
+    }
+
+    /// Change some fields of a document, keeping the rest. With `only_empty`,
+    /// only fields without a value are filled. Returns the resulting document.
+    pub fn patch(
+        &self,
+        collection: &str,
+        id: &str,
+        patch_json: &str,
+        only_empty: bool,
+    ) -> DbResult<Value> {
+        let patch = parse_document(patch_json)?;
+
+        self.store.write(collection, |col| {
+            let (pos, existing) = col
+                .find_by_id(id)
+                .ok_or_else(|| DbError::DocumentNotFound(id.to_string()))?;
+
+            let mut merged = existing.clone();
+            merge(&mut merged, &patch, only_empty);
+            if merged == *existing {
+                return Ok((merged, 0));
+            }
+            col.update(pos, merged.clone())?;
+            Ok((merged, 1))
+        })
+    }
+
+    /// Update the document whose fields equal those of `match_json`, merging
+    /// `doc_json` into it, or insert both combined if there is none.
+    /// Fails if several documents match. Returns the resulting document.
+    pub fn upsert(&self, collection: &str, match_json: &str, doc_json: &str) -> DbResult<Value> {
+        let criteria = parse_document(match_json)?;
+        let doc = parse_document(doc_json)?;
+        let filters: Vec<Filter> = criteria
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(field, value)| Filter {
+                field: field.clone(),
+                op: "=".into(),
+                value: value.clone(),
+            })
+            .collect();
+        if filters.is_empty() {
+            return Err(DbError::InvalidQuery("upsert requires at least one field to match".into()));
+        }
+
+        self.store.write(collection, |col| {
+            let mut matches = col
+                .documents
+                .iter()
+                .enumerate()
+                .filter(|(_, existing)| qe::matches_filters(existing, &filters));
+            let first = matches.next();
+            if matches.next().is_some() {
+                return Err(DbError::InvalidQuery("upsert matched more than one document".into()));
+            }
+
+            match first {
+                Some((pos, existing)) => {
+                    let mut merged = existing.clone();
+                    merge(&mut merged, &doc, false);
+                    if merged == *existing {
+                        return Ok((merged, 0));
+                    }
+                    col.update(pos, merged.clone())?;
+                    Ok((merged, 1))
+                }
+                None => {
+                    let mut new_doc = criteria.clone();
+                    if let (Some(base), Some(fields)) = (new_doc.as_object_mut(), doc.as_object()) {
+                        base.extend(fields.clone());
+                    }
+                    ensure_id(&mut new_doc);
+                    col.insert(new_doc.clone())?;
+                    Ok((new_doc, 1))
+                }
+            }
         })
     }
 
@@ -375,7 +497,7 @@ impl Engine {
             return Err(DbError::InvalidQuery("update_where requires at least one filter".into()));
         }
 
-        let updates: Value = serde_json::from_str(doc_json)?;
+        let updates = parse_document(doc_json)?;
 
         self.store.write(collection, |col| {
             let replacements: Vec<(usize, Value)> = col
@@ -385,13 +507,7 @@ impl Engine {
                 .filter(|(_, doc)| qe::matches_filters(doc, &filters))
                 .map(|(pos, doc)| {
                     let mut merged = doc.clone();
-                    if let (Some(base), Some(patch)) = (merged.as_object_mut(), updates.as_object()) {
-                        for (k, v) in patch {
-                            if k != "id" {
-                                base.insert(k.clone(), v.clone());
-                            }
-                        }
-                    }
+                    merge(&mut merged, &updates, false);
                     (pos, merged)
                 })
                 .collect();
@@ -492,13 +608,23 @@ impl Engine {
         })
     }
 
-    /// Create an index on a field.
+    /// Create an index on a field. A unique index may span several fields,
+    /// given as a comma-separated list.
     pub fn create_index(
         &self,
         collection: &str,
         field: &str,
         index_type: &str,
     ) -> DbResult<()> {
+        if !matches!(index_type, "hash" | "unique" | "range") {
+            return Err(DbError::InvalidArgument(format!(
+                "Unknown index type '{}' (expected hash, unique or range)",
+                index_type
+            )));
+        }
+        let field = index_name(field, index_type == "unique")?;
+        let field = field.as_str();
+
         self.store.redefine(collection, |col, key| {
             match index_type {
                 "unique" => {
@@ -526,6 +652,8 @@ impl Engine {
 
     /// Drop an index on a field.
     pub fn drop_index(&self, collection: &str, field: &str) -> DbResult<()> {
+        let field = index_name(field, true)?;
+        let field = field.as_str();
         self.store.redefine(collection, |col, _| {
             col.drop_index(field);
             HashIndex::delete_file(&self.data_path, collection, field)?;
@@ -786,6 +914,136 @@ mod tests {
             .unwrap();
 
         assert_eq!(dir.open().count("c", "").unwrap(), 1);
+    }
+
+    // -- Patch, upsert, composite keys and order --
+
+    #[test]
+    fn patch_merges_and_can_fill_only_empty_fields() {
+        let dir = Dir::new("patch");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.insert("c", r#"{"id":"1","a":"keep","b":null}"#).unwrap();
+
+        let doc = engine.patch("c", "1", r#"{"a":"new","b":2,"c":3,"id":"x"}"#, true).unwrap();
+        assert_eq!(doc, serde_json::json!({"id":"1","a":"keep","b":2,"c":3}));
+
+        let doc = engine.patch("c", "1", r#"{"a":"new"}"#, false).unwrap();
+        assert_eq!(doc["a"], "new");
+        assert_eq!(dir.open().find_by_id("c", "1").unwrap(), doc);
+        assert!(engine.patch("c", "missing", "{}", false).is_err());
+    }
+
+    #[test]
+    fn upsert_inserts_once_and_then_updates() {
+        let dir = Dir::new("upsert");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        let key = r#"{"account":"a","uid":7}"#;
+
+        let created = engine.upsert("c", key, r#"{"state":"new"}"#).unwrap();
+        let updated = engine.upsert("c", key, r#"{"state":"read"}"#).unwrap();
+
+        assert_eq!(created["id"], updated["id"]);
+        assert_eq!(updated["state"], "read");
+        assert_eq!(updated["uid"], 7);
+        assert_eq!(engine.count("c", "").unwrap(), 1);
+    }
+
+    #[test]
+    fn upsert_rejects_ambiguous_or_empty_criteria() {
+        let dir = Dir::new("upsert_ambiguous");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.insert("c", r#"{"g":1}"#).unwrap();
+        engine.insert("c", r#"{"g":1}"#).unwrap();
+
+        assert!(engine.upsert("c", r#"{"g":1}"#, "{}").is_err());
+        assert!(engine.upsert("c", "{}", r#"{"g":2}"#).is_err());
+    }
+
+    #[test]
+    fn concurrent_upserts_of_the_same_key_create_one_document() {
+        let dir = Dir::new("upsert_one");
+        let a = dir.open();
+        a.create_collection("c").unwrap();
+        let b = dir.open();
+
+        a.upsert("c", r#"{"ref":"X"}"#, r#"{"a":1}"#).unwrap();
+        b.upsert("c", r#"{"ref":"X"}"#, r#"{"b":2}"#).unwrap();
+
+        assert_eq!(a.count("c", "").unwrap(), 1);
+    }
+
+    #[test]
+    fn composite_unique_index_survives_reopening() {
+        let dir = Dir::new("composite");
+        {
+            let engine = dir.open();
+            engine.create_collection("c").unwrap();
+            engine.create_index("c", "agency, ref", "unique").unwrap();
+            engine.insert("c", r#"{"agency":"h","ref":"X1"}"#).unwrap();
+        }
+        let engine = dir.open();
+
+        engine.insert("c", r#"{"agency":"other","ref":"X1"}"#).unwrap();
+        assert!(engine.insert("c", r#"{"agency":"h","ref":"X1"}"#).is_err());
+
+        engine.drop_index("c", "agency,ref").unwrap();
+        engine.insert("c", r#"{"agency":"h","ref":"X1"}"#).unwrap();
+        assert!(engine.create_index("c", "agency,ref", "hash").is_err());
+    }
+
+    #[test]
+    fn documents_keep_insertion_order() {
+        let dir = Dir::new("order");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        for id in ["c", "a", "d", "b"] {
+            engine.insert("c", &format!(r#"{{"id":"{id}","g":1}}"#)).unwrap();
+        }
+        engine.update("c", "a", r#"{"g":1,"v":2}"#).unwrap();
+        engine.patch("c", "c", r#"{"v":3}"#, false).unwrap();
+        engine.delete("c", "d").unwrap();
+
+        let ids = |query: &str| -> Vec<Value> {
+            dir.open().query(query).unwrap().iter().map(|d| d["id"].clone()).collect()
+        };
+        assert_eq!(ids(r#"{"collection":"c"}"#), ["c", "a", "b"]);
+        assert_eq!(
+            ids(r#"{"collection":"c","filters":[{"field":"g","op":"=","value":1}]}"#),
+            ["c", "a", "b"]
+        );
+    }
+
+    // -- Invalid input is rejected --
+
+    #[test]
+    fn documents_that_are_not_objects_are_rejected() {
+        let dir = Dir::new("not_objects");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.insert("c", r#"{"id":"1"}"#).unwrap();
+
+        for json in ["[]", r#"["a"]"#, "1", r#""text""#, "null"] {
+            assert!(engine.insert("c", json).is_err(), "insert {json}");
+            assert!(engine.update("c", "1", json).is_err(), "update {json}");
+        }
+        assert!(engine.bulk_insert("c", r#"[{"a":1},[2]]"#).is_err());
+        assert_eq!(engine.count("c", "").unwrap(), 1);
+    }
+
+    #[test]
+    fn invalid_names_and_index_types_are_rejected() {
+        let dir = Dir::new("invalid_names");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+
+        assert!(engine.create_collection("../outside").is_err());
+        assert!(engine.drop_collection("../outside").is_err());
+        assert!(engine.insert("../outside", "{}").is_err());
+        assert!(engine.create_index("c", "a/b", "hash").is_err());
+        assert!(engine.create_index("c", "ref", "uniqe").is_err());
     }
 
     // -- Query cache and shutdown --
