@@ -4,10 +4,11 @@
 
 ## Overview
 
-The project has two test suites:
+The project has three test suites:
 
 | Suite | Language | Tool | Location |
 |-------|----------|------|----------|
+| Rust unit tests | Rust | `cargo test` | `mod tests` at the end of each file in `core/src/` |
 | Rust integration tests | Rust | `cargo test` | `core/tests/integration_test.rs` |
 | PHP integration tests | PHP | PHPUnit | `wrappers/php/tests/Integration/AnvilDbTest.php` |
 
@@ -25,7 +26,9 @@ cargo test && cd wrappers/php && ./vendor/bin/phpunit
 cargo test
 ```
 
-51 tests covering:
+Unit tests live next to the code they cover, in a `#[cfg(test)] mod tests` block. `engine.rs` holds the regression tests for multi-process writes, persistence of schema and indexes, atomic bulk operations and encryption.
+
+Integration tests cover:
 - Engine lifecycle (open, close, reopen)
 - Collection CRUD (create, drop, insert, find, update, delete)
 - Query engine (all filter operators, sort, limit, offset)
@@ -51,7 +54,9 @@ composer install   # first time only
 ./vendor/bin/phpunit
 ```
 
-22 tests covering:
+The suite includes multi-process tests (`tests/Stress/ConcurrencyTest.php`). Run it with each driver using `ANVILDB_DRIVER=ffi` and `ANVILDB_DRIVER=process`.
+
+Tests cover:
 - Full CRUD flow through FFI
 - Query builder (where, orderBy, limit, offset, combined)
 - Bulk insert

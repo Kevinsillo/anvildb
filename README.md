@@ -25,7 +25,8 @@ The goal was to have something fast for scaffolding projects and prototyping ide
 
 - **Rust-powered core** compiled as a native shared library (`.so` / `.dylib` / `.dll`)
 - **Joins** — INNER and LEFT joins across collections via hash join (O(n+m))
-- **Write buffering** — batched disk writes with configurable threshold and timer
+- **Multi-process safe** — writes are serialized with a file lock
+- **Write buffering** — optional batched disk writes with configurable threshold and timer
 - **Compression** — all data compressed on disk (deflate), transparent to the API
 - **Encryption at rest** — optional AES-256-GCM, per-file nonce, key as hex string
 - **Lazy loading** — collections loaded on first access, not at startup

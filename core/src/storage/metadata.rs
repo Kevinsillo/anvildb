@@ -4,6 +4,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::DbResult;
+use crate::storage::file_storage;
 
 const METADATA_FILE: &str = "metadata.json";
 const CURRENT_VERSION: u32 = 3;
@@ -41,7 +42,7 @@ impl DbMetadata {
     pub fn save(&self, data_path: &str) -> DbResult<()> {
         let path = Path::new(data_path).join(METADATA_FILE);
         let json = serde_json::to_string_pretty(self)?;
-        fs::write(path, json)?;
+        file_storage::write_atomic(&path, json.as_bytes())?;
         Ok(())
     }
 }

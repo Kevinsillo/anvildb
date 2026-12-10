@@ -69,3 +69,9 @@ jobs:
       - name: Run PHP tests
         working-directory: wrappers/php
         run: ./vendor/bin/phpunit
+
+      - name: Run PHP tests (process driver)
+        working-directory: wrappers/php
+        env:
+          ANVILDB_DRIVER: process
+        run: ./vendor/bin/phpunit

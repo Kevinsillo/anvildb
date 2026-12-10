@@ -3,7 +3,8 @@ use std::sync::Mutex;
 
 /// Configuration for the write buffer.
 pub struct WriteBufferConfig {
-    /// Max pending inserts per collection before auto-flush (default 100).
+    /// Max pending changes per collection before auto-flush. The default, 1,
+    /// writes every operation to disk immediately.
     pub max_docs: usize,
     /// Background flush interval in seconds (default 5).
     pub flush_interval_secs: u64,
@@ -12,7 +13,7 @@ pub struct WriteBufferConfig {
 impl Default for WriteBufferConfig {
     fn default() -> Self {
         WriteBufferConfig {
-            max_docs: 100,
+            max_docs: 1,
             flush_interval_secs: 5,
         }
     }
@@ -60,6 +61,18 @@ impl WriteBuffer {
         dirty.remove(collection);
     }
 
+    pub fn has_dirty(&self) -> bool {
+        !self.dirty.lock().unwrap().is_empty()
+    }
+
+    pub fn is_dirty(&self, collection: &str) -> bool {
+        self.dirty.lock().unwrap().contains_key(collection)
+    }
+
+    pub fn max_docs(&self) -> usize {
+        self.config.lock().unwrap().max_docs
+    }
+
     /// Get the current flush interval in seconds.
     pub fn flush_interval_secs(&self) -> u64 {
         self.config.lock().unwrap().flush_interval_secs
@@ -70,5 +83,39 @@ impl WriteBuffer {
         let mut config = self.config.lock().unwrap();
         config.max_docs = max_docs;
         config.flush_interval_secs = flush_interval_secs;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn by_default_every_change_must_be_written() {
+        let buffer = WriteBuffer::new(WriteBufferConfig::default());
+
+        assert!(buffer.mark_dirty("c", 1));
+    }
+
+    #[test]
+    fn configured_threshold_is_counted_per_collection() {
+        let buffer = WriteBuffer::new(WriteBufferConfig::default());
+        buffer.configure(3, 60);
+
+        assert!(!buffer.mark_dirty("a", 2));
+        assert!(!buffer.mark_dirty("b", 2));
+        assert!(buffer.mark_dirty("a", 1));
+    }
+
+    #[test]
+    fn removed_and_taken_collections_stop_being_dirty() {
+        let buffer = WriteBuffer::new(WriteBufferConfig::default());
+        buffer.mark_dirty("a", 1);
+        buffer.mark_dirty("b", 1);
+
+        buffer.remove_collection("a");
+        assert!(!buffer.is_dirty("a"));
+        assert_eq!(buffer.take_dirty().len(), 1);
+        assert!(!buffer.has_dirty());
     }
 }

@@ -41,8 +41,14 @@ pub fn ensure_indexes_dir(data_path: &str) -> DbResult<()> {
     Ok(())
 }
 
+/// Whether a collection still has files in a legacy format.
+pub fn has_legacy_file(data_path: &str, name: &str) -> bool {
+    legacy_ndjson_path(data_path, name).exists() || legacy_json_path(data_path, name).exists()
+}
+
 /// Migrate legacy formats (.json, .ndjson) to .anvil if they exist.
-fn migrate_if_legacy(data_path: &str, name: &str, key: Option<&[u8; 32]>) -> DbResult<()> {
+/// Requires the database lock.
+pub fn migrate_if_legacy(data_path: &str, name: &str, key: Option<&[u8; 32]>) -> DbResult<()> {
     let anvil = collection_path(data_path, name);
     if anvil.exists() {
         // Already migrated — clean up legacy files
@@ -57,7 +63,7 @@ fn migrate_if_legacy(data_path: &str, name: &str, key: Option<&[u8; 32]>) -> DbR
         let contents = fs::read_to_string(&ndjson)?;
         let docs = parse_ndjson(&contents);
         let encoded = codec::encode_docs(&docs, key)?;
-        fs::write(&anvil, &encoded)?;
+        write_atomic(&anvil, &encoded)?;
         fs::remove_file(&ndjson)?;
         return Ok(());
     }
@@ -73,7 +79,7 @@ fn migrate_if_legacy(data_path: &str, name: &str, key: Option<&[u8; 32]>) -> DbR
             serde_json::from_str(trimmed)?
         };
         let encoded = codec::encode_docs(&docs, key)?;
-        fs::write(&anvil, &encoded)?;
+        write_atomic(&anvil, &encoded)?;
         fs::remove_file(&json)?;
         return Ok(());
     }
@@ -90,57 +96,18 @@ fn parse_ndjson(content: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Read all documents from a collection's compressed file.
-pub fn read_collection(
-    data_path: &str,
-    name: &str,
-    key: Option<&[u8; 32]>,
-) -> DbResult<Vec<Value>> {
-    migrate_if_legacy(data_path, name, key)?;
+/// Replace a file's contents so that readers see either the old or the new
+/// version, never a partial one (temp file + rename).
+///
+/// Callers must hold the database lock: the temp name is only unique per process.
+pub fn write_atomic(path: &Path, contents: &[u8]) -> DbResult<()> {
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
+    let tmp_path = path.with_file_name(format!(".{}.{}.tmp", file_name, std::process::id()));
 
-    let path = collection_path(data_path, name);
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-
-    let data = fs::read(&path)?;
-    if data.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    codec::decode_docs(&data, key)
-}
-
-/// Rewrite a collection's file with the given documents.
-/// Uses atomic temp file + rename.
-pub fn rewrite_collection(
-    data_path: &str,
-    name: &str,
-    docs: &[Value],
-    key: Option<&[u8; 32]>,
-) -> DbResult<()> {
-    ensure_collections_dir(data_path)?;
-
-    let encoded = codec::encode_docs(docs, key)?;
-
-    let path = collection_path(data_path, name);
-    let dir = path.parent().unwrap();
-    let tmp_path = dir.join(format!(".{}.{}.tmp", name, std::process::id()));
-
-    fs::write(&tmp_path, &encoded)?;
-    fs::rename(&tmp_path, &path)?;
+    fs::write(&tmp_path, contents)?;
+    fs::rename(&tmp_path, path)?;
 
     Ok(())
-}
-
-/// Write documents to a collection file (used by create_collection).
-pub fn write_collection(
-    data_path: &str,
-    name: &str,
-    docs: &[Value],
-    key: Option<&[u8; 32]>,
-) -> DbResult<()> {
-    rewrite_collection(data_path, name, docs, key)
 }
 
 /// Delete a collection file.
@@ -189,4 +156,48 @@ pub fn list_collection_files(data_path: &str) -> DbResult<Vec<String>> {
     }
     names.sort();
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn write_atomic_replaces_contents_without_leftovers() {
+        let dir = TempDir::new();
+        let path = Path::new(dir.path()).join("file");
+
+        write_atomic(&path, b"one").unwrap();
+        write_atomic(&path, b"two").unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn listing_ignores_temporary_and_definition_files() {
+        let dir = TempDir::new();
+        ensure_collections_dir(dir.path()).unwrap();
+        let collections = Path::new(dir.path()).join("collections");
+        for file in ["b.anvil", "a.anvil", "a.def", ".a.anvil.1.tmp"] {
+            fs::write(collections.join(file), b"").unwrap();
+        }
+
+        assert_eq!(list_collection_files(dir.path()).unwrap(), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn legacy_ndjson_is_migrated() {
+        let dir = TempDir::new();
+        ensure_collections_dir(dir.path()).unwrap();
+        let legacy = legacy_ndjson_path(dir.path(), "c");
+        fs::write(&legacy, "{\"id\":\"1\"}\n").unwrap();
+
+        migrate_if_legacy(dir.path(), "c", None).unwrap();
+
+        let data = fs::read(collection_path(dir.path(), "c")).unwrap();
+        assert_eq!(codec::decode_docs(&data, None).unwrap(), vec![serde_json::json!({"id": "1"})]);
+        assert!(!has_legacy_file(dir.path(), "c"));
+    }
 }

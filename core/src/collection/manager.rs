@@ -1,12 +1,16 @@
-use crate::collection::collection::Collection;
+use crate::collection::collection::{Collection, Stamp};
 use crate::error::{DbError, DbResult};
-use crate::storage::file_storage;
+use crate::index::hash_index::HashIndex;
+use crate::index::range_index::RangeIndex;
+use crate::index::unique_index::UniqueIndex;
+use crate::storage::{codec, definition, file_storage};
 
-/// Load a collection from disk into memory.
-pub fn load_collection(data_path: &str, name: &str, key: Option<&[u8; 32]>) -> DbResult<Collection> {
-    let docs = file_storage::read_collection(data_path, name, key)?;
+/// Build a collection from the contents of its files.
+pub fn load_collection(name: &str, stamp: Stamp, key: Option<&[u8; 32]>) -> DbResult<Collection> {
     let mut col = Collection::new(name);
-    col.load(docs);
+    col.load(codec::decode_docs(&stamp.data, key)?);
+    col.apply_definition(definition::parse(&stamp.definition)?)?;
+    col.stamp = stamp;
     Ok(col)
 }
 
@@ -17,26 +21,25 @@ pub fn create_collection(data_path: &str, name: &str, key: Option<&[u8; 32]>) ->
     if path.exists() {
         return Err(DbError::CollectionAlreadyExists(name.to_string()));
     }
-    let col = Collection::new(name);
-    file_storage::write_collection(data_path, name, &col.documents, key)?;
+    definition::delete(data_path, name)?;
+
+    let mut col = Collection::new(name);
+    col.stamp.data = codec::encode_docs(&col.documents, key)?;
+    file_storage::write_atomic(&path, &col.stamp.data)?;
     Ok(col)
 }
 
-/// Drop a collection from disk.
+/// Drop a collection, its definition and its index files from disk.
 pub fn drop_collection(data_path: &str, name: &str) -> DbResult<()> {
-    let path = file_storage::collection_path(data_path, name);
-    if !path.exists() {
-        // Check legacy paths before erroring
-        let legacy_ndjson = std::path::Path::new(data_path)
-            .join("collections")
-            .join(format!("{}.ndjson", name));
-        let legacy_json = std::path::Path::new(data_path)
-            .join("collections")
-            .join(format!("{}.json", name));
-        if !legacy_ndjson.exists() && !legacy_json.exists() {
-            return Err(DbError::CollectionNotFound(name.to_string()));
-        }
+    if !file_storage::list_collection_files(data_path)?.iter().any(|n| n == name) {
+        return Err(DbError::CollectionNotFound(name.to_string()));
     }
-    file_storage::delete_collection_file(data_path, name)?;
-    Ok(())
+
+    for index in definition::parse(&definition::read_raw(data_path, name)?)?.indexes {
+        HashIndex::delete_file(data_path, name, &index.field)?;
+        UniqueIndex::delete_file(data_path, name, &index.field)?;
+        RangeIndex::delete_file(data_path, name, &index.field)?;
+    }
+    definition::delete(data_path, name)?;
+    file_storage::delete_collection_file(data_path, name)
 }

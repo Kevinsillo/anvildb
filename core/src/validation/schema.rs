@@ -1,10 +1,11 @@
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{DbError, DbResult};
 
 /// A schema is a JSON object mapping field names to type strings.
 /// Supported types: "string", "int", "float", "bool", "array", "object"
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Schema {
     pub fields: Vec<(String, String)>,
 }

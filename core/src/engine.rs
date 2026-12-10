@@ -5,8 +5,7 @@ use std::thread::{self, JoinHandle};
 use serde_json::Value;
 
 use crate::buffer::{WriteBuffer, WriteBufferConfig};
-use crate::cache::lru_cache::LruCache;
-use crate::collection::collection::LazyCollection;
+use crate::collection::collection::{Collection, LazyCollection};
 use crate::collection::manager;
 use crate::error::{DbError, DbResult};
 use crate::index::hash_index::HashIndex;
@@ -15,19 +14,42 @@ use crate::index::unique_index::UniqueIndex;
 use crate::query::builder::{self, QuerySpec};
 use crate::query::engine as qe;
 use crate::storage::file_storage;
+use crate::storage::lock::DbLock;
 use crate::storage::metadata::DbMetadata;
+use crate::store::{Collections, Store};
 use crate::validation::schema::Schema;
+
+fn poisoned<T>(e: std::sync::PoisonError<T>) -> DbError {
+    DbError::LockError(e.to_string())
+}
+
+fn ensure_id(doc: &mut Value) {
+    if doc.get("id").is_none() || doc["id"].is_null() {
+        doc["id"] = Value::String(uuid::Uuid::new_v4().to_string());
+    }
+}
+
+fn save_indexes(col: &Collection, data_path: &str, key: Option<&[u8; 32]>) -> DbResult<()> {
+    for idx in col.hash_indexes.values() {
+        idx.save(data_path, &col.name, key)?;
+    }
+    for idx in col.unique_indexes.values() {
+        idx.save(data_path, &col.name, key)?;
+    }
+    for idx in col.range_indexes.values() {
+        idx.save(data_path, &col.name, key)?;
+    }
+    Ok(())
+}
 
 /// Top-level engine holding all database state.
 pub struct Engine {
     pub data_path: String,
-    pub collections: Arc<RwLock<HashMap<String, LazyCollection>>>,
-    pub cache: Mutex<LruCache>,
+    pub collections: Arc<RwLock<Collections>>,
     pub last_error: Mutex<Option<String>>,
     pub last_error_code: Mutex<i32>,
     pub warnings: Mutex<Vec<String>>,
-    encryption_key: RwLock<Option<[u8; 32]>>,
-    buffer: Arc<WriteBuffer>,
+    store: Arc<Store>,
     shutdown: Arc<(Mutex<bool>, Condvar)>,
     flush_thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -39,146 +61,79 @@ impl Engine {
         file_storage::ensure_collections_dir(data_path)?;
         file_storage::ensure_indexes_dir(data_path)?;
 
-        // Load or create metadata
-        let (mut metadata, existed) = DbMetadata::load(data_path)?;
+        let (mut metadata, mut existed) = DbMetadata::load(data_path)?;
+        let mut names = file_storage::list_collection_files(data_path)?;
+        let legacy = names.iter().any(|n| file_storage::has_legacy_file(data_path, n));
 
-        if existed && metadata.encrypted && encryption_key.is_none() {
+        // Only a new database or a legacy format needs writing on open
+        if !existed || legacy {
+            let _lock = DbLock::acquire(data_path)?;
+            (metadata, existed) = DbMetadata::load(data_path)?;
+            if !existed {
+                metadata.encrypted = encryption_key.is_some();
+                metadata.save(data_path)?;
+            }
+            names = file_storage::list_collection_files(data_path)?;
+            let key = encryption_key.filter(|_| metadata.encrypted);
+            for name in &names {
+                file_storage::migrate_if_legacy(data_path, name, key)?;
+            }
+        }
+
+        if metadata.encrypted && encryption_key.is_none() {
             return Err(DbError::EncryptionRequired);
         }
 
         let mut initial_warnings: Vec<String> = Vec::new();
-
-        if existed && !metadata.encrypted && encryption_key.is_some() {
+        if !metadata.encrypted && encryption_key.is_some() {
             initial_warnings.push("Encryption key provided but database is not encrypted".to_string());
         }
 
-        // New database with key → mark as encrypted from the start
-        if !existed && encryption_key.is_some() {
-            metadata.encrypted = true;
-        }
-
-        metadata.save(data_path)?;
-
-        let mut collections = HashMap::new();
-
         // Discover existing collections but don't load them yet (lazy loading)
-        let names = file_storage::list_collection_files(data_path)?;
-        for name in names {
-            collections.insert(name, LazyCollection::Unloaded);
-        }
+        let collections: HashMap<_, _> = names
+            .into_iter()
+            .map(|name| (name, LazyCollection::Unloaded))
+            .collect();
 
-        let collections = Arc::new(RwLock::new(collections));
-        let buffer = Arc::new(WriteBuffer::new(WriteBufferConfig::default()));
+        let store = Arc::new(Store::new(
+            data_path,
+            collections,
+            WriteBuffer::new(WriteBufferConfig::default()),
+            encryption_key.copied().filter(|_| metadata.encrypted),
+        ));
         let shutdown = Arc::new((Mutex::new(false), Condvar::new()));
-        let key_copy = encryption_key.copied();
 
         // Spawn background flush thread
         let flush_thread = {
-            let buffer = Arc::clone(&buffer);
+            let store = Arc::clone(&store);
             let shutdown = Arc::clone(&shutdown);
-            let collections = Arc::clone(&collections);
-            let data_path = data_path.to_string();
-
-            thread::spawn(move || {
-                Self::flush_loop(&data_path, &buffer, &shutdown, &collections, key_copy.as_ref());
-            })
+            thread::spawn(move || Self::flush_loop(&store, &shutdown))
         };
 
         Ok(Engine {
             data_path: data_path.to_string(),
-            collections,
-            cache: Mutex::new(LruCache::new()),
+            collections: Arc::clone(&store.collections),
             last_error: Mutex::new(None),
             last_error_code: Mutex::new(0),
             warnings: Mutex::new(initial_warnings),
-            encryption_key: RwLock::new(encryption_key.copied()),
-            buffer,
+            store,
             shutdown,
             flush_thread: Mutex::new(Some(flush_thread)),
         })
     }
 
-    /// Get the current encryption key (if set).
-    fn get_key(&self) -> Option<[u8; 32]> {
-        self.encryption_key.read().ok().and_then(|k| *k)
-    }
-
-    /// Ensure a collection is loaded into memory.
-    fn ensure_loaded(&self, name: &str) -> DbResult<()> {
-        // Fast path: check with read lock
-        {
-            let cols = self
-                .collections
-                .read()
-                .map_err(|e| DbError::LockError(e.to_string()))?;
-
-            match cols.get(name) {
-                Some(LazyCollection::Loaded(_)) => return Ok(()),
-                Some(LazyCollection::Unloaded) => {}
-                None => return Err(DbError::CollectionNotFound(name.to_string())),
-            }
-        }
-
-        // Slow path: acquire write lock and load from disk
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        // Double-check
-        match cols.get(name) {
-            Some(LazyCollection::Loaded(_)) => return Ok(()),
-            Some(LazyCollection::Unloaded) => {}
-            None => return Err(DbError::CollectionNotFound(name.to_string())),
-        }
-
-        let key = self.get_key();
-        let col = manager::load_collection(&self.data_path, name, key.as_ref())?;
-        cols.insert(name.to_string(), LazyCollection::Loaded(col));
-
-        Ok(())
-    }
-
     /// Background loop: flush dirty collections every N seconds.
-    fn flush_loop(
-        data_path: &str,
-        buffer: &WriteBuffer,
-        shutdown: &(Mutex<bool>, Condvar),
-        collections: &RwLock<HashMap<String, LazyCollection>>,
-        key: Option<&[u8; 32]>,
-    ) {
+    fn flush_loop(store: &Store, shutdown: &(Mutex<bool>, Condvar)) {
         let (lock, cvar) = shutdown;
+        let mut stop = lock.lock().unwrap();
 
-        loop {
-            let interval = std::time::Duration::from_secs(buffer.flush_interval_secs());
+        // Checked before waiting: the stop signal may arrive before this thread starts
+        while !*stop {
+            let interval = std::time::Duration::from_secs(store.buffer.flush_interval_secs());
+            stop = cvar.wait_timeout(stop, interval).unwrap().0;
 
-            let mut stop = lock.lock().unwrap();
-            let result = cvar.wait_timeout(stop, interval).unwrap();
-            stop = result.0;
-
-            // Flush dirty collections
-            let dirty = buffer.take_dirty();
-            if !dirty.is_empty() {
-                if let Ok(cols) = collections.read() {
-                    for name in &dirty {
-                        if let Some(LazyCollection::Loaded(col)) = cols.get(name) {
-                            if let Err(e) = file_storage::rewrite_collection(
-                                data_path,
-                                name,
-                                &col.documents,
-                                key,
-                            ) {
-                                log::error!("background flush failed for '{}': {}", name, e);
-                                // Re-mark as dirty so it gets retried
-                                buffer.mark_dirty(name, 0);
-                            }
-                        }
-                    }
-                }
-            }
-
-            if *stop {
-                break;
+            if let Err(e) = store.flush() {
+                log::error!("background flush failed: {}", e);
             }
         }
     }
@@ -240,366 +195,181 @@ impl Engine {
         }
     }
 
-    /// Invalidate cache entries for a collection.
-    fn invalidate_cache(&self, collection: &str) {
-        if let Ok(mut cache) = self.cache.lock() {
-            cache.invalidate_prefix(collection);
-        }
-    }
-
     /// Flush all dirty collections to disk.
     pub fn flush(&self) -> DbResult<()> {
-        let dirty = self.buffer.take_dirty();
-        if dirty.is_empty() {
-            return Ok(());
-        }
-
-        let key = self.get_key();
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        for name in &dirty {
-            if let Some(LazyCollection::Loaded(col)) = cols.get(name) {
-                file_storage::rewrite_collection(&self.data_path, name, &col.documents, key.as_ref())?;
-            }
-        }
-        Ok(())
+        self.store.flush()
     }
 
     /// Flush a single collection to disk.
     pub fn flush_collection(&self, collection: &str) -> DbResult<()> {
-        self.ensure_loaded(collection)?;
-
-        let key = self.get_key();
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        if let Some(LazyCollection::Loaded(col)) = cols.get(collection) {
-            file_storage::rewrite_collection(&self.data_path, collection, &col.documents, key.as_ref())?;
-        }
-
-        // Clear dirty flag
-        self.buffer.remove_collection(collection);
-        Ok(())
+        self.read(collection, |_| Ok(()))?;
+        self.store.flush_collection(collection)
     }
 
     /// Reconfigure buffer thresholds.
+    ///
+    /// With `max_docs > 1` writes are batched and the database stays locked for
+    /// other processes until they are flushed.
     pub fn configure_buffer(&self, max_docs: usize, flush_interval_secs: u64) {
-        self.buffer.configure(max_docs, flush_interval_secs);
+        self.store.buffer.configure(max_docs, flush_interval_secs);
+        if let Err(e) = self.store.flush() {
+            log::error!("flush on buffer reconfiguration failed: {}", e);
+        }
         let (_, cvar) = &*self.shutdown;
         cvar.notify_one();
     }
 
+    /// Run `f` on the up-to-date state of a collection.
+    fn read<T>(&self, name: &str, f: impl FnOnce(&Collection) -> DbResult<T>) -> DbResult<T> {
+        let mut collections = self.collections.write().map_err(poisoned)?;
+        f(self.store.refresh(&mut collections, name)?)
+    }
+
     /// Encrypt an unencrypted database. Rewrites all files with encryption.
     pub fn encrypt(&self, key: &[u8; 32]) -> DbResult<()> {
-        // Flush pending writes first (unencrypted)
-        self.flush()?;
-
-        let (metadata, _) = DbMetadata::load(&self.data_path)?;
-        if metadata.encrypted {
-            return Err(DbError::EncryptionError("Database is already encrypted".into()));
-        }
-
-        // Load all collections
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let names: Vec<String> = cols.keys().cloned().collect();
-        drop(cols);
-
-        for name in &names {
-            self.ensure_loaded(name)?;
-        }
-
-        // Rewrite all collections with encryption
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        for name in &names {
-            if let Some(LazyCollection::Loaded(col)) = cols.get(name) {
-                file_storage::rewrite_collection(&self.data_path, name, &col.documents, Some(key))?;
-
-                // Rewrite indexes
-                for (_, idx) in &col.hash_indexes {
-                    idx.save(&self.data_path, name, Some(key))?;
-                }
-                for (_, idx) in &col.unique_indexes {
-                    idx.save(&self.data_path, name, Some(key))?;
-                }
-                for (_, idx) in &col.range_indexes {
-                    idx.save(&self.data_path, name, Some(key))?;
-                }
-            }
-        }
-
-        // Update metadata and key
-        let (mut metadata, _) = DbMetadata::load(&self.data_path)?;
-        metadata.encrypted = true;
-        metadata.save(&self.data_path)?;
-
-        if let Ok(mut k) = self.encryption_key.write() {
-            *k = Some(*key);
-        }
-
-        Ok(())
+        self.rekey(Some(*key))
     }
 
     /// Decrypt an encrypted database. Rewrites all files without encryption.
     pub fn decrypt(&self, _key: &[u8; 32]) -> DbResult<()> {
-        // Flush pending writes first (encrypted)
-        self.flush()?;
+        self.rekey(None)
+    }
 
-        let (metadata, _) = DbMetadata::load(&self.data_path)?;
-        if !metadata.encrypted {
-            return Err(DbError::EncryptionError("Database is not encrypted".into()));
-        }
+    fn rekey(&self, new_key: Option<[u8; 32]>) -> DbResult<()> {
+        self.store.exclusive(|| {
+            self.store.flush_pending()?;
 
-        // Load all collections (using the provided key)
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let names: Vec<String> = cols.keys().cloned().collect();
-        drop(cols);
-
-        for name in &names {
-            self.ensure_loaded(name)?;
-        }
-
-        // Rewrite all collections without encryption
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        for name in &names {
-            if let Some(LazyCollection::Loaded(col)) = cols.get(name) {
-                file_storage::rewrite_collection(&self.data_path, name, &col.documents, None)?;
-
-                // Rewrite indexes
-                for (_, idx) in &col.hash_indexes {
-                    idx.save(&self.data_path, name, None)?;
-                }
-                for (_, idx) in &col.unique_indexes {
-                    idx.save(&self.data_path, name, None)?;
-                }
-                for (_, idx) in &col.range_indexes {
-                    idx.save(&self.data_path, name, None)?;
-                }
+            let (mut metadata, _) = DbMetadata::load(&self.data_path)?;
+            if metadata.encrypted == new_key.is_some() {
+                let state = if metadata.encrypted { "already" } else { "not" };
+                return Err(DbError::EncryptionError(format!("Database is {} encrypted", state)));
             }
-        }
 
-        // Update metadata and key
-        let (mut metadata, _) = DbMetadata::load(&self.data_path)?;
-        metadata.encrypted = false;
-        metadata.save(&self.data_path)?;
+            let names = file_storage::list_collection_files(&self.data_path)?;
+            let mut collections = self.collections.write().map_err(poisoned)?;
 
-        if let Ok(mut k) = self.encryption_key.write() {
-            *k = None;
-        }
+            // Read everything with the current key before rewriting anything
+            for name in &names {
+                self.store.refresh(&mut collections, name)?;
+            }
+            for name in &names {
+                let col = collections
+                    .get_mut(name)
+                    .and_then(|lc| lc.as_loaded_mut())
+                    .ok_or_else(|| DbError::CollectionNotFound(name.to_string()))?;
+                self.store.persist(name, col, new_key.as_ref())?;
+                save_indexes(col, &self.data_path, new_key.as_ref())?;
+            }
 
-        Ok(())
+            metadata.encrypted = new_key.is_some();
+            metadata.save(&self.data_path)?;
+            self.store.set_key(new_key)
+        })
     }
 
     /// Create a new collection.
     pub fn create_collection(&self, name: &str) -> DbResult<()> {
-        let key = self.get_key();
-        let col = manager::create_collection(&self.data_path, name, key.as_ref())?;
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-        cols.insert(name.to_string(), LazyCollection::Loaded(col));
-        Ok(())
+        self.store.exclusive(|| {
+            let (metadata, _) = DbMetadata::load(&self.data_path)?;
+            let key = self.store.key()?;
+            if metadata.encrypted && key.is_none() {
+                return Err(DbError::EncryptionRequired);
+            }
+            let key = key.filter(|_| metadata.encrypted);
+            let col = manager::create_collection(&self.data_path, name, key.as_ref())?;
+            self.collections
+                .write()
+                .map_err(poisoned)?
+                .insert(name.to_string(), LazyCollection::Loaded(col));
+            self.store.clear_cache();
+            Ok(())
+        })
     }
 
     /// Drop a collection.
     pub fn drop_collection(&self, name: &str) -> DbResult<()> {
-        self.buffer.remove_collection(name);
-        manager::drop_collection(&self.data_path, name)?;
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-        cols.remove(name);
-        self.invalidate_cache(name);
-        Ok(())
+        self.store.exclusive(|| {
+            manager::drop_collection(&self.data_path, name)?;
+            self.store.buffer.remove_collection(name);
+            self.collections.write().map_err(poisoned)?.remove(name);
+            self.store.clear_cache();
+            Ok(())
+        })
     }
 
     /// List all collection names (without loading them).
     pub fn list_collections(&self) -> DbResult<Vec<String>> {
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-        let mut names: Vec<String> = cols.keys().cloned().collect();
-        names.sort();
+        let names = file_storage::list_collection_files(&self.data_path)?;
+        let mut collections = self.collections.write().map_err(poisoned)?;
+        collections.retain(|name, _| names.contains(name));
+        for name in &names {
+            collections
+                .entry(name.clone())
+                .or_insert(LazyCollection::Unloaded);
+        }
         Ok(names)
     }
 
     /// Insert a document into a collection.
     pub fn insert(&self, collection: &str, doc_json: &str) -> DbResult<Value> {
-        self.ensure_loaded(collection)?;
-
         let mut doc: Value = serde_json::from_str(doc_json)?;
+        ensure_id(&mut doc);
 
-        if doc.get("id").is_none() || doc["id"].is_null() {
-            let id = uuid::Uuid::new_v4().to_string();
-            doc["id"] = Value::String(id);
-        }
-
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        col.insert(doc.clone())?;
-
-        // Mark dirty — if threshold reached, caller should flush
-        let should_flush = self.buffer.mark_dirty(collection, 1);
-        if should_flush {
-            let key = self.get_key();
-            file_storage::rewrite_collection(&self.data_path, collection, &col.documents, key.as_ref())?;
-            self.buffer.remove_collection(collection);
-        }
-
-        self.invalidate_cache(collection);
-
-        Ok(doc)
+        self.store.write(collection, |col| {
+            col.insert(doc.clone())?;
+            Ok((doc, 1))
+        })
     }
 
-    /// Bulk insert multiple documents.
+    /// Bulk insert multiple documents: either all of them or none.
     pub fn bulk_insert(&self, collection: &str, docs_json: &str) -> DbResult<Vec<Value>> {
-        self.ensure_loaded(collection)?;
-
         let mut docs: Vec<Value> = serde_json::from_str(docs_json)?;
+        docs.iter_mut().for_each(ensure_id);
 
-        for doc in &mut docs {
-            if doc.get("id").is_none() || doc["id"].is_null() {
-                let id = uuid::Uuid::new_v4().to_string();
-                doc["id"] = Value::String(id);
-            }
-        }
-
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        for doc in &docs {
-            col.insert(doc.clone())?;
-        }
-
-        let should_flush = self.buffer.mark_dirty(collection, docs.len());
-        if should_flush {
-            let key = self.get_key();
-            file_storage::rewrite_collection(&self.data_path, collection, &col.documents, key.as_ref())?;
-            self.buffer.remove_collection(collection);
-        }
-
-        self.invalidate_cache(collection);
-
-        Ok(docs)
+        self.store.write(collection, |col| {
+            col.insert_all(&docs)?;
+            let count = docs.len();
+            Ok((docs, count))
+        })
     }
 
     /// Find a document by id.
     pub fn find_by_id(&self, collection: &str, id: &str) -> DbResult<Value> {
-        self.ensure_loaded(collection)?;
-
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get(collection)
-            .and_then(|lc| lc.as_loaded())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        let (_, doc) = col
-            .find_by_id(id)
-            .ok_or_else(|| DbError::DocumentNotFound(id.to_string()))?;
-
-        Ok(doc.clone())
+        self.read(collection, |col| {
+            col.find_by_id(id)
+                .map(|(_, doc)| doc.clone())
+                .ok_or_else(|| DbError::DocumentNotFound(id.to_string()))
+        })
     }
 
     /// Update a document by id.
     pub fn update(&self, collection: &str, id: &str, doc_json: &str) -> DbResult<()> {
-        self.ensure_loaded(collection)?;
-
         let mut new_doc: Value = serde_json::from_str(doc_json)?;
         new_doc["id"] = Value::String(id.to_string());
 
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        let (pos, _) = col
-            .find_by_id(id)
-            .ok_or_else(|| DbError::DocumentNotFound(id.to_string()))?;
-
-        col.update(pos, new_doc)?;
-        self.buffer.mark_dirty(collection, 1);
-        self.invalidate_cache(collection);
-
-        Ok(())
+        self.store.write(collection, |col| {
+            let (pos, _) = col
+                .find_by_id(id)
+                .ok_or_else(|| DbError::DocumentNotFound(id.to_string()))?;
+            col.update(pos, new_doc)?;
+            Ok(((), 1))
+        })
     }
 
     /// Delete a document by id.
     pub fn delete(&self, collection: &str, id: &str) -> DbResult<()> {
-        self.ensure_loaded(collection)?;
-
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        let (pos, _) = col
-            .find_by_id(id)
-            .ok_or_else(|| DbError::DocumentNotFound(id.to_string()))?;
-
-        col.delete(pos)?;
-        self.buffer.mark_dirty(collection, 1);
-        self.invalidate_cache(collection);
-
-        Ok(())
+        self.store.write(collection, |col| {
+            let (pos, _) = col
+                .find_by_id(id)
+                .ok_or_else(|| DbError::DocumentNotFound(id.to_string()))?;
+            col.delete(pos)?;
+            Ok(((), 1))
+        })
     }
 
     /// Update all documents matching filters. Merges new fields into existing documents.
     /// Returns the number of documents updated.
     pub fn update_where(&self, collection: &str, filter_json: &str, doc_json: &str) -> DbResult<i64> {
-        self.ensure_loaded(collection)?;
-
         let filters = builder::parse_filters(filter_json)?;
         if filters.is_empty() {
             return Err(DbError::InvalidQuery("update_where requires at least one filter".into()));
@@ -607,121 +377,64 @@ impl Engine {
 
         let updates: Value = serde_json::from_str(doc_json)?;
 
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        // Collect positions of matching documents
-        let positions: Vec<usize> = col
-            .documents
-            .iter()
-            .enumerate()
-            .filter(|(_, doc)| qe::matches_filters(doc, &filters))
-            .map(|(i, _)| i)
-            .collect();
-
-        let count = positions.len() as i64;
-
-        if count == 0 {
-            return Ok(0);
-        }
-
-        // Build merged documents and validate before applying
-        let mut merged_docs: Vec<(usize, Value)> = Vec::with_capacity(positions.len());
-        for &pos in &positions {
-            let existing = &col.documents[pos];
-            let mut merged = existing.clone();
-            if let (Some(base), Some(patch)) = (merged.as_object_mut(), updates.as_object()) {
-                for (k, v) in patch {
-                    if k != "id" {
-                        base.insert(k.clone(), v.clone());
+        self.store.write(collection, |col| {
+            let replacements: Vec<(usize, Value)> = col
+                .documents
+                .iter()
+                .enumerate()
+                .filter(|(_, doc)| qe::matches_filters(doc, &filters))
+                .map(|(pos, doc)| {
+                    let mut merged = doc.clone();
+                    if let (Some(base), Some(patch)) = (merged.as_object_mut(), updates.as_object()) {
+                        for (k, v) in patch {
+                            if k != "id" {
+                                base.insert(k.clone(), v.clone());
+                            }
+                        }
                     }
-                }
+                    (pos, merged)
+                })
+                .collect();
+
+            let count = replacements.len();
+            if count > 0 {
+                col.replace_all(replacements)?;
             }
-
-            // Validate schema
-            if let Some(ref schema) = col.schema {
-                schema.validate(&merged)?;
-            }
-
-            // Check unique indexes
-            for (_, idx) in &col.unique_indexes {
-                if let Some(val) = merged.get(&idx.field) {
-                    idx.check_unique_except(val, pos)?;
-                }
-            }
-
-            merged_docs.push((pos, merged));
-        }
-
-        // Apply all updates
-        for (pos, doc) in merged_docs {
-            col.documents[pos] = doc;
-        }
-
-        // Rebuild indexes once
-        col.rebuild_all_indexes()?;
-
-        self.buffer.mark_dirty(collection, count as usize);
-        drop(cols);
-        self.invalidate_cache(collection);
-
-        Ok(count)
+            Ok((count as i64, count))
+        })
     }
 
     /// Delete all documents matching filters.
     /// Returns the number of documents deleted.
     pub fn delete_where(&self, collection: &str, filter_json: &str) -> DbResult<i64> {
-        self.ensure_loaded(collection)?;
-
         let filters = builder::parse_filters(filter_json)?;
         if filters.is_empty() {
             return Err(DbError::InvalidQuery("delete_where requires at least one filter".into()));
         }
 
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        let before = col.documents.len();
-        col.documents.retain(|doc| !qe::matches_filters(doc, &filters));
-        let after = col.documents.len();
-        let count = (before - after) as i64;
-
-        if count > 0 {
-            col.rebuild_all_indexes()?;
-            self.buffer.mark_dirty(collection, count as usize);
-        }
-
-        drop(cols);
-        self.invalidate_cache(collection);
-
-        Ok(count)
+        self.store.write(collection, |col| {
+            let before = col.documents.len();
+            col.documents.retain(|doc| !qe::matches_filters(doc, &filters));
+            let count = before - col.documents.len();
+            if count > 0 {
+                col.rebuild_all_indexes()?;
+            }
+            Ok((count as i64, count))
+        })
     }
 
     /// Execute a query (with optional joins).
     pub fn query(&self, query_json: &str) -> DbResult<Vec<Value>> {
         let spec = QuerySpec::from_json(query_json)?;
 
-        self.ensure_loaded(&spec.collection)?;
+        // Reloading a changed collection clears the cache, so do it before the lookup
+        self.read(&spec.collection, |_| Ok(()))?;
         for join in &spec.joins {
-            self.ensure_loaded(&join.collection)?;
+            self.read(&join.collection, |_| Ok(()))?;
         }
 
         let cache_key = format!("{}:{}", spec.collection, query_json);
-        if let Ok(mut cache) = self.cache.lock() {
+        if let Ok(mut cache) = self.store.cache.lock() {
             if let Some(cached) = cache.get(&cache_key) {
                 let results: Vec<Value> = serde_json::from_str(cached)?;
                 return Ok(results);
@@ -753,7 +466,7 @@ impl Engine {
         };
 
         if let Ok(result_json) = serde_json::to_string(&results) {
-            if let Ok(mut cache) = self.cache.lock() {
+            if let Ok(mut cache) = self.store.cache.lock() {
                 cache.put(cache_key, result_json);
             }
         }
@@ -763,31 +476,20 @@ impl Engine {
 
     /// Count documents matching filters.
     pub fn count(&self, collection: &str, filter_json: &str) -> DbResult<i64> {
-        self.ensure_loaded(collection)?;
-
         let filters = if filter_json.is_empty() || filter_json == "null" {
             Vec::new()
         } else {
             builder::parse_filters(filter_json)?
         };
 
-        let cols = self
-            .collections
-            .read()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get(collection)
-            .and_then(|lc| lc.as_loaded())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        let count = if filters.is_empty() {
-            col.documents.len()
-        } else {
-            qe::count_matching(&col.documents, &filters)
-        };
-
-        Ok(count as i64)
+        self.read(collection, |col| {
+            let count = if filters.is_empty() {
+                col.documents.len()
+            } else {
+                qe::count_matching(&col.documents, &filters)
+            };
+            Ok(count as i64)
+        })
     }
 
     /// Create an index on a field.
@@ -797,91 +499,55 @@ impl Engine {
         field: &str,
         index_type: &str,
     ) -> DbResult<()> {
-        self.ensure_loaded(collection)?;
-
-        let key = self.get_key();
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        match index_type {
-            "unique" => {
-                col.add_unique_index(field)?;
-                if let Some(idx) = col.unique_indexes.get(field) {
-                    idx.save(&self.data_path, collection, key.as_ref())?;
+        self.store.redefine(collection, |col, key| {
+            match index_type {
+                "unique" => {
+                    col.add_unique_index(field)?;
+                    if let Some(idx) = col.unique_indexes.get(field) {
+                        idx.save(&self.data_path, collection, key)?;
+                    }
+                }
+                "range" => {
+                    col.add_range_index(field);
+                    if let Some(idx) = col.range_indexes.get(field) {
+                        idx.save(&self.data_path, collection, key)?;
+                    }
+                }
+                _ => {
+                    col.add_hash_index(field);
+                    if let Some(idx) = col.hash_indexes.get(field) {
+                        idx.save(&self.data_path, collection, key)?;
+                    }
                 }
             }
-            "range" => {
-                col.add_range_index(field);
-                if let Some(idx) = col.range_indexes.get(field) {
-                    idx.save(&self.data_path, collection, key.as_ref())?;
-                }
-            }
-            "hash" | _ => {
-                col.add_hash_index(field);
-                if let Some(idx) = col.hash_indexes.get(field) {
-                    idx.save(&self.data_path, collection, key.as_ref())?;
-                }
-            }
-        }
-
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Drop an index on a field.
     pub fn drop_index(&self, collection: &str, field: &str) -> DbResult<()> {
-        self.ensure_loaded(collection)?;
-
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        col.drop_index(field);
-        HashIndex::delete_file(&self.data_path, collection, field)?;
-        UniqueIndex::delete_file(&self.data_path, collection, field)?;
-        RangeIndex::delete_file(&self.data_path, collection, field)?;
-
-        Ok(())
+        self.store.redefine(collection, |col, _| {
+            col.drop_index(field);
+            HashIndex::delete_file(&self.data_path, collection, field)?;
+            UniqueIndex::delete_file(&self.data_path, collection, field)?;
+            RangeIndex::delete_file(&self.data_path, collection, field)
+        })
     }
 
     /// Set a schema on a collection.
     pub fn set_schema(&self, collection: &str, schema_json: &str) -> DbResult<()> {
-        self.ensure_loaded(collection)?;
-
         let val: Value = serde_json::from_str(schema_json)?;
         let schema = Schema::from_value(&val)?;
 
-        let mut cols = self
-            .collections
-            .write()
-            .map_err(|e| DbError::LockError(e.to_string()))?;
-
-        let col = cols
-            .get_mut(collection)
-            .and_then(|lc| lc.as_loaded_mut())
-            .ok_or_else(|| DbError::CollectionNotFound(collection.to_string()))?;
-
-        col.set_schema(schema);
-        Ok(())
+        self.store.redefine(collection, |col, _| {
+            col.set_schema(schema);
+            Ok(())
+        })
     }
 
     /// Clear the query cache.
     pub fn clear_cache(&self) {
-        if let Ok(mut cache) = self.cache.lock() {
-            cache.clear();
-        }
+        self.store.clear_cache();
     }
 }
 
@@ -906,5 +572,250 @@ impl Drop for Engine {
         if let Err(e) = self.flush() {
             log::error!("flush on drop failed: {}", e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Self-contained so these tests can also be run against older engines.
+    struct Dir(String);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("anvildb_engine_{}_{}", name, std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Dir(dir.to_string_lossy().into_owned())
+        }
+
+        fn open(&self) -> Engine {
+            Engine::open(&self.0, None).unwrap()
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const KEY: [u8; 32] = [7; 32];
+
+    // -- Several engines over the same directory (as separate processes would) --
+
+    #[test]
+    fn writes_from_different_engines_do_not_overwrite_each_other() {
+        let dir = Dir::new("two_writers");
+        let a = dir.open();
+        a.create_collection("c").unwrap();
+        let b = dir.open();
+
+        a.insert("c", r#"{"id":"a1"}"#).unwrap();
+        b.insert("c", r#"{"id":"b1"}"#).unwrap();
+        a.insert("c", r#"{"id":"a2"}"#).unwrap();
+        drop(a);
+        drop(b);
+
+        assert_eq!(dir.open().count("c", "").unwrap(), 3);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot block on flock")]
+    fn concurrent_writers_lose_nothing() {
+        let dir = Dir::new("concurrent");
+        dir.open().create_collection("c").unwrap();
+
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let dir = &dir;
+                scope.spawn(move || {
+                    let engine = dir.open();
+                    for i in 0..50 {
+                        let doc = format!(r#"{{"writer":{writer},"i":{i}}}"#);
+                        engine.insert("c", &doc).unwrap();
+                    }
+                });
+            }
+        });
+
+        assert_eq!(dir.open().count("c", "").unwrap(), 200);
+    }
+
+    #[test]
+    fn reads_see_changes_made_by_another_engine() {
+        let dir = Dir::new("visibility");
+        let a = dir.open();
+        let b = dir.open();
+
+        a.create_collection("c").unwrap();
+        assert_eq!(b.list_collections().unwrap(), vec!["c"]);
+        assert_eq!(b.query(r#"{"collection":"c"}"#).unwrap().len(), 0);
+
+        a.insert("c", r#"{"id":"1"}"#).unwrap();
+        assert_eq!(b.query(r#"{"collection":"c"}"#).unwrap().len(), 1);
+
+        a.drop_collection("c").unwrap();
+        assert!(b.insert("c", r#"{"id":"2"}"#).is_err());
+        assert!(a.list_collections().unwrap().is_empty());
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot block on flock")]
+    fn buffered_writes_of_one_engine_survive_writes_of_another() {
+        let dir = Dir::new("buffered");
+        let buffered = dir.open();
+        buffered.create_collection("c").unwrap();
+        buffered.configure_buffer(1000, 1);
+        let other = dir.open();
+
+        buffered.insert("c", r#"{"id":"buffered"}"#).unwrap();
+        // Waits until the first engine's timer flushes and releases the lock
+        other.insert("c", r#"{"id":"other"}"#).unwrap();
+        drop(buffered);
+
+        assert_eq!(other.count("c", "").unwrap(), 2);
+    }
+
+    // -- Schema and indexes --
+
+    #[test]
+    fn unique_index_and_schema_survive_reopening() {
+        let dir = Dir::new("definitions");
+        {
+            let engine = dir.open();
+            engine.create_collection("c").unwrap();
+            engine.create_index("c", "ref", "unique").unwrap();
+            engine.set_schema("c", r#"{"n":"int"}"#).unwrap();
+            engine.insert("c", r#"{"ref":"X","n":1}"#).unwrap();
+        }
+        let engine = dir.open();
+
+        assert!(engine.insert("c", r#"{"ref":"X"}"#).is_err());
+        assert!(engine.insert("c", r#"{"ref":"Y","n":"text"}"#).is_err());
+        engine.insert("c", r#"{"ref":"Y","n":2}"#).unwrap();
+    }
+
+    #[test]
+    fn index_declared_by_one_engine_applies_to_another_already_loaded() {
+        let dir = Dir::new("late_index");
+        let a = dir.open();
+        a.create_collection("c").unwrap();
+        let b = dir.open();
+        b.insert("c", r#"{"ref":"X"}"#).unwrap();
+
+        a.create_index("c", "ref", "unique").unwrap();
+
+        assert!(b.insert("c", r#"{"ref":"X"}"#).is_err());
+    }
+
+    #[test]
+    fn recreated_collection_does_not_inherit_the_old_definition() {
+        let dir = Dir::new("recreate");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.create_index("c", "ref", "unique").unwrap();
+
+        engine.drop_collection("c").unwrap();
+        engine.create_collection("c").unwrap();
+
+        engine.insert("c", r#"{"ref":"X"}"#).unwrap();
+        engine.insert("c", r#"{"ref":"X"}"#).unwrap();
+    }
+
+    // -- Failed operations leave no trace --
+
+    #[test]
+    fn failed_bulk_operations_change_nothing() {
+        let dir = Dir::new("atomic_bulk");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.create_index("c", "ref", "unique").unwrap();
+        engine.insert("c", r#"{"id":"1","ref":"A","g":1}"#).unwrap();
+        engine.insert("c", r#"{"id":"2","ref":"B","g":1}"#).unwrap();
+
+        assert!(engine.bulk_insert("c", r#"[{"ref":"C"},{"ref":"C"}]"#).is_err());
+        let filter = r#"[{"field":"g","op":"=","value":1}]"#;
+        assert!(engine.update_where("c", filter, r#"{"ref":"Z"}"#).is_err());
+
+        assert_eq!(engine.count("c", "").unwrap(), 2);
+        assert_eq!(engine.find_by_id("c", "1").unwrap()["ref"], "A");
+        assert_eq!(engine.find_by_id("c", "2").unwrap()["ref"], "B");
+    }
+
+    // -- Encryption --
+
+    #[test]
+    fn writes_after_encrypting_stay_readable_with_the_key() {
+        let dir = Dir::new("encrypt_then_write");
+        {
+            let engine = dir.open();
+            engine.create_collection("c").unwrap();
+            engine.insert("c", r#"{"a":1}"#).unwrap();
+            engine.encrypt(&KEY).unwrap();
+            engine.insert("c", r#"{"a":2}"#).unwrap();
+        }
+        let engine = Engine::open(&dir.0, Some(&KEY)).unwrap();
+
+        assert_eq!(engine.count("c", "").unwrap(), 2);
+    }
+
+    #[test]
+    fn engine_without_the_key_cannot_write_after_another_encrypts() {
+        let dir = Dir::new("encrypted_by_other");
+        let a = dir.open();
+        a.create_collection("c").unwrap();
+        let b = dir.open();
+
+        a.encrypt(&KEY).unwrap();
+
+        assert!(b.insert("c", r#"{"a":1}"#).is_err());
+        assert_eq!(a.count("c", "").unwrap(), 0);
+    }
+
+    #[test]
+    fn key_given_to_an_unencrypted_database_is_ignored() {
+        let dir = Dir::new("unneeded_key");
+        dir.open().create_collection("c").unwrap();
+
+        Engine::open(&dir.0, Some(&KEY))
+            .unwrap()
+            .insert("c", r#"{"a":1}"#)
+            .unwrap();
+
+        assert_eq!(dir.open().count("c", "").unwrap(), 1);
+    }
+
+    // -- Query cache and shutdown --
+
+    #[test]
+    fn cached_join_reflects_changes_in_the_joined_collection() {
+        let dir = Dir::new("join_cache");
+        let engine = dir.open();
+        engine.create_collection("users").unwrap();
+        engine.create_collection("orders").unwrap();
+        engine.insert("users", r#"{"id":"u1"}"#).unwrap();
+        engine.insert("orders", r#"{"user_id":"u1"}"#).unwrap();
+        let query = r#"{"collection":"users","joins":[{"collection":"orders","type":"inner","left_field":"id","right_field":"user_id"}]}"#;
+        assert_eq!(engine.query(query).unwrap().len(), 1);
+
+        engine.insert("orders", r#"{"user_id":"u1"}"#).unwrap();
+
+        assert_eq!(engine.query(query).unwrap().len(), 2);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "timing is meaningless under Miri")]
+    fn closing_right_after_opening_does_not_wait_for_the_flush_timer() {
+        let dir = Dir::new("quick_close");
+        let start = Instant::now();
+
+        for _ in 0..5 {
+            drop(dir.open());
+        }
+
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 }

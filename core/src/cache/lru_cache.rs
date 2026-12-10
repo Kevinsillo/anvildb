@@ -46,21 +46,6 @@ impl LruCache {
         self.map.insert(key, value);
     }
 
-    /// Invalidate all entries whose key starts with the given prefix.
-    /// Used to invalidate cache when a collection is modified.
-    pub fn invalidate_prefix(&mut self, prefix: &str) {
-        let keys_to_remove: Vec<String> = self
-            .map
-            .keys()
-            .filter(|k| k.starts_with(prefix))
-            .cloned()
-            .collect();
-        for key in &keys_to_remove {
-            self.map.remove(key);
-        }
-        self.order.retain(|k| !k.starts_with(prefix));
-    }
-
     /// Clear all cached entries.
     pub fn clear(&mut self) {
         self.map.clear();

@@ -96,7 +96,7 @@ impl RangeIndex {
         let path = index_path(data_path, collection, &self.field);
         let json = serde_json::to_string(self)?;
         let encoded = codec::encode_raw(json.as_bytes(), key)?;
-        fs::write(path, encoded)?;
+        crate::storage::file_storage::write_atomic(&path, &encoded)?;
         Ok(())
     }
 

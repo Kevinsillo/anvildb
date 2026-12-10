@@ -70,7 +70,12 @@ Collections are discovered on `open()` but not loaded from disk. Each collection
 
 ## Concurrency
 
-- **Process level**: `RwLock` around the collections map protects in-memory state
+Implemented in `core/src/store.rs`:
+
+- **Between processes**: files are only modified while holding an exclusive lock on `data/.lock`
+- **Freshness**: before using a collection, its files are compared with what was last loaded and re-read if they changed
+- **Reads** take no lock: files are replaced atomically (temp file + rename)
+- **Within a process**: `RwLock` around the collections map protects in-memory state
 
 ## Storage
 
@@ -82,9 +87,9 @@ All writes are full rewrites via atomic temp file + rename. A `metadata.json` in
 
 ## Write Buffer
 
-The buffer (`core/src/buffer.rs`) tracks which collections have pending (unflushed) writes as a dirty set. Documents are visible immediately in queries (they're in `Collection.documents`), but disk writes are batched:
+The buffer (`core/src/buffer.rs`) tracks which collections have pending (unflushed) writes as a dirty set. By default (`max_docs = 1`) every operation is written immediately. With a higher threshold, documents are visible immediately to this engine, disk writes are batched, and the database lock is held until nothing is pending:
 
-- **Threshold flush**: when a collection's dirty count reaches `max_docs` (default 100), it's rewritten synchronously
+- **Threshold flush**: when a collection's dirty count reaches `max_docs` (default 1), it's rewritten synchronously
 - **Timer flush**: a background thread rewrites all dirty collections every `flush_interval_secs` (default 5s)
 - **Drop/shutdown**: the `Drop` impl stops the thread and flushes remaining dirty collections
 
@@ -111,4 +116,4 @@ Multiple joins are applied sequentially (left-to-right).
 - **Unique**: `HashMap<String, usize>` — equality with uniqueness enforcement
 - **Range**: `BTreeMap<String, Vec<usize>>` — ordered lookups (>, <, >=, <=, between)
 
-Indexes are persisted to `data/indexes/{collection}_{field}.idx.anvil` (compressed, optionally encrypted) and loaded into memory on first access.
+The declared indexes and schema are persisted in `data/collections/{collection}.def`. Index contents are rebuilt from the documents when the collection is loaded. A snapshot of each index is also written to `data/indexes/` when it is created, but it is not read back.

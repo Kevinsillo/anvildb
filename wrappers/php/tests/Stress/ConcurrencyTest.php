@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  * Concurrency test — spawns multiple PHP child processes writing simultaneously
  * to the same AnvilDB instance to verify data integrity under contention.
  *
- * @group stress
+ * Runs with the default suite; set ANVILDB_DRIVER to choose the driver.
  */
 class ConcurrencyTest extends TestCase
 {
@@ -114,6 +114,40 @@ class ConcurrencyTest extends TestCase
 
         // Clean up worker script
         unlink($workerScript);
+    }
+
+    public function testLongLivedHandlesDoNotOverwriteEachOther(): void
+    {
+        $workerCount = 4;
+        $insertsPerWorker = 100;
+        $script = $this->createWriterScript($insertsPerWorker);
+        $processes = [];
+
+        for ($i = 0; $i < $workerCount; $i++) {
+            $pipes = [];
+            $process = proc_open(
+                [PHP_BINARY, '-d', 'ffi.enable=true', $script, $this->dataPath],
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes
+            );
+            $this->assertIsResource($process);
+            $processes[] = [$process, $pipes];
+        }
+
+        foreach ($processes as [$process, $pipes]) {
+            $stderr = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $this->assertSame(0, proc_close($process), $stderr);
+        }
+
+        $db = new AnvilDb($this->dataPath);
+        $count = $db->collection('concurrent')->count();
+        $db->close();
+        Bridge::reset();
+        unlink($script);
+
+        $this->assertSame($workerCount * $insertsPerWorker, $count);
     }
 
     public function testConcurrentReadsAndWrites(): void

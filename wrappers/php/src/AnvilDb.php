@@ -57,10 +57,11 @@ class AnvilDb
      * Close the database handle and release resources.
      *
      * Called automatically on object destruction. Safe to call multiple times.
+     * Pending buffered writes are flushed.
      *
      * @return void
      *
-     * @see shutdown() For a graceful shutdown that also flushes pending writes
+     * @see shutdown() Equivalent, explicit about ending the engine
      */
     public function close(): void
     {
@@ -78,7 +79,7 @@ class AnvilDb
      *
      * @return void
      *
-     * @see close() For closing without flushing
+     * @see close() Also flushes pending writes
      * @see flush() To flush without closing
      */
     public function shutdown(): void
@@ -110,10 +111,12 @@ class AnvilDb
     /**
      * Configure the write buffer size and auto-flush interval.
      *
-     * When buffering is enabled, inserts are batched in memory and flushed to disk
-     * either when the document threshold is reached or the timer fires — whichever comes first.
+     * By default every write goes to disk immediately. With `$maxDocs > 1`, writes are
+     * batched in memory and flushed when the threshold is reached or the timer fires —
+     * whichever comes first. Until then the database stays locked: other processes
+     * wait to write, and pending writes are lost if this process is killed.
      *
-     * @param int $maxDocs           Per-collection document threshold that triggers an auto-flush (default: 100)
+     * @param int $maxDocs           Per-collection document threshold that triggers an auto-flush (1 disables buffering)
      * @param int $flushIntervalSecs Background timer interval in seconds (default: 5)
      *
      * @return void
@@ -136,8 +139,8 @@ class AnvilDb
     /**
      * Get a collection handle for querying and manipulating documents.
      *
-     * The collection does not need to exist beforehand — it is created implicitly on first insert.
-     * Use {@see createCollection()} if you need to create it explicitly.
+     * The collection must exist before operating on it: operations on a missing
+     * collection throw. Create it with {@see createCollection()}.
      *
      * @param string $name Collection name
      *
@@ -159,7 +162,7 @@ class AnvilDb
     /**
      * Create a new collection explicitly.
      *
-     * Not required for normal use — collections are created implicitly on first insert.
+     * Required before inserting into a new collection.
      *
      * @param string $name Collection name
      *

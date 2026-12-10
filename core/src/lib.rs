@@ -7,4 +7,8 @@ pub mod ffi;
 mod index;
 mod query;
 mod storage;
+mod store;
 mod validation;
+
+#[cfg(test)]
+mod test_support;

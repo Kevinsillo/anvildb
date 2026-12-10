@@ -19,7 +19,7 @@ $db = new AnvilDb('/path/to/data', 'aabbccdd...64chars...');
 
 ### `close(): void`
 
-Closes the engine and frees resources. Called automatically on destruction.
+Flushes pending writes, closes the engine and frees resources. Called automatically on destruction.
 
 ### `shutdown(): void`
 
@@ -31,7 +31,7 @@ Flushes all pending buffered writes to disk across all collections.
 
 ### `configureBuffer(int $maxDocs = 100, int $flushIntervalSecs = 5): void`
 
-Configures the write buffer. `$maxDocs` is the per-collection threshold that triggers an auto-flush. `$flushIntervalSecs` is the background timer interval.
+Configures the write buffer. By default every write goes to disk immediately. With `$maxDocs > 1`, writes are batched until the per-collection threshold or the `$flushIntervalSecs` timer is reached; until then the database stays locked for other processes (see [Concurrency](#concurrency)).
 
 ```php
 $db->configureBuffer(200, 10); // flush every 200 docs or 10 seconds
@@ -39,7 +39,7 @@ $db->configureBuffer(200, 10); // flush every 200 docs or 10 seconds
 
 ### `collection(string $name): Collection`
 
-Returns a `Collection` instance for the given name.
+Returns a `Collection` instance for the given name. The collection must exist before operating on it.
 
 ### `createCollection(string $name): void`
 
@@ -274,3 +274,15 @@ Base exception for all database errors (validation failures, missing documents, 
 ### `AnvilDb\Exception\FFIException`
 
 Thrown when the FFI bridge fails to load (missing `.so`, FFI disabled, unsupported platform).
+
+## Concurrency
+
+Several processes can use the same data directory.
+
+- Writes are serialized with an exclusive lock on `<dataPath>/.lock`. A writer waits until the lock is free.
+- Reads take no lock and see the latest data written to disk.
+- Each operation is atomic: if `bulkInsert()` or a bulk update fails, nothing changes. There are no transactions across operations, so a read followed by `update()` can overwrite a change made in between.
+- With buffering enabled, the lock is held until the pending writes are flushed.
+- The lock relies on the filesystem's file locking; network filesystems may not honor it.
+
+Each write rewrites the whole collection file, so single writes get slower as the collection grows. Prefer `bulkInsert()` and bulk updates, or enable buffering for loops of single writes.

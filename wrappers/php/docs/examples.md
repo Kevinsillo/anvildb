@@ -264,7 +264,8 @@ $users->insert(['name' => 'Eve', 'age' => 'twenty-five']);
 ## Write Buffering
 
 ```php
-// Batch writes in memory, flush to disk periodically
+// By default every write goes to disk. For many single writes, batch them.
+// Other processes wait to write until the pending ones are flushed.
 $db->configureBuffer(maxDocs: 200, flushIntervalSecs: 10);
 
 // Insert many docs — they accumulate in the buffer
