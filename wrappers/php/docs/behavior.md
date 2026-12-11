@@ -29,6 +29,7 @@ What AnvilDB does and does not do.
 | `collection('x')` for a missing collection | Returns a handle; the first operation on it throws (`COLLECTION_NOT_FOUND`) |
 | Collection names | Cannot be empty, start with `.` or contain `/` or `\` |
 | `find()` of a missing id | Returns `null` |
+| A collection outliving its `AnvilDb` variable | Works: the database stays open while any of its collections is in use. `close()` stops them all |
 | `update()`, `patch()`, `delete()` of a missing id | Throws (`DOCUMENT_NOT_FOUND`) |
 | Documents | Associative arrays. A list such as `['a', 'b']` is rejected |
 | `null` values | Stored and returned as `null` |
@@ -73,7 +74,7 @@ What AnvilDB does and does not do.
 | Driver | Needs |
 |--------|-------|
 | `ffi` | FFI extension. With the default `ffi.enable=preload` it works in CLI (cron included) and preloaded files; web requests need `ffi.enable=true` |
-| `process` | `proc_open` not listed in `disable_functions`. Starts one `anvildb-server` per `AnvilDb` instance, which ends on `close()` or when the object is destroyed |
+| `process` | `proc_open` not listed in `disable_functions`. Starts one `anvildb-server` per `AnvilDb` instance, which ends on `close()` or when the instance and its collections are no longer used |
 
 - `ffi` is used when available, otherwise `process`, without notice. `getDriverName()` tells which one is in use.
 - Environment variables: `ANVILDB_DRIVER` (`ffi` or `process`) forces a driver; `ANVILDB_LIB_PATH` and `ANVILDB_BIN_PATH` point to a library or server binary elsewhere.

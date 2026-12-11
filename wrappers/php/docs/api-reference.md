@@ -23,7 +23,7 @@ Returns the driver in use: `ffi` or `process`.
 
 ### `close(): void`
 
-Flushes pending writes, closes the engine and frees resources. Called automatically on destruction.
+Flushes pending writes, closes the engine and frees resources; collections of this instance stop working. Otherwise it happens by itself once the instance and its collections are no longer used.
 
 ### `shutdown(): void`
 

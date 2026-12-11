@@ -54,18 +54,11 @@ class AnvilDb
     }
 
     /**
-     * Destructor that ensures the database handle is closed.
-     */
-    public function __destruct()
-    {
-        $this->close();
-    }
-
-    /**
      * Close the database handle and release resources.
      *
-     * Called automatically on object destruction. Safe to call multiple times.
-     * Pending buffered writes are flushed.
+     * Safe to call multiple times. Pending buffered writes are flushed. Collections
+     * obtained from this instance stop working. Without calling it, the database
+     * closes by itself once neither this object nor its collections are in use.
      *
      * @return void
      *

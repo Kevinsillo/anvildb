@@ -16,8 +16,6 @@ $db->createCollection('users', ifNotExists: true);
 $users = $db->collection('users');
 ```
 
-Keep `$db` while you use its collections: they stop working once it is gone.
-
 ## CRUD
 
 ### Insert

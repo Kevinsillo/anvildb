@@ -576,6 +576,36 @@ class AnvilDbTest extends TestCase
         $this->assertSame(1, $this->db->collection('twice')->count());
     }
 
+    public function testCollectionKeepsTheDatabaseOpen(): void
+    {
+        $dir = $this->freshDir();
+        $open = static function () use ($dir): Collection {
+            $db = new AnvilDb($dir);
+            $db->createCollection('kept');
+            $db->configureBuffer(100, 60);
+
+            return $db->collection('kept');
+        };
+
+        $collection = $open();
+        $collection->insert(['n' => 1]);
+        $this->assertSame(1, $collection->count());
+
+        // Dropping the last reference closes the database, writing what was buffered
+        unset($collection);
+        $this->assertSame(1, (new AnvilDb($dir))->collection('kept')->count());
+    }
+
+    public function testExplicitCloseStopsItsCollections(): void
+    {
+        $this->db->createCollection('closed');
+        $collection = $this->db->collection('closed');
+        $this->db->close();
+
+        $this->expectException(AnvilDbException::class);
+        $collection->count();
+    }
+
     private function freshDir(): string
     {
         $dir = sys_get_temp_dir() . '/anvildb_it_' . bin2hex(random_bytes(6));

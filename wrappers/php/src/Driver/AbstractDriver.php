@@ -15,6 +15,15 @@ abstract class AbstractDriver implements DriverInterface
 
     private array $warnings = [];
 
+    /**
+     * Closing belongs here and not to the facade: collections hold the driver,
+     * so the database stays open for as long as any of them is in use.
+     */
+    public function __destruct()
+    {
+        $this->close();
+    }
+
     public function open(string $dataPath, ?string $encryptionKey = null): void
     {
         $this->connect($dataPath, $encryptionKey);

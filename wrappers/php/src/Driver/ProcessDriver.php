@@ -25,11 +25,6 @@ class ProcessDriver extends AbstractDriver
     /** @var resource|null stderr pipe (read) */
     private $stderr = null;
 
-    public function __destruct()
-    {
-        $this->terminateProcess();
-    }
-
     public function name(): string
     {
         return 'process';
