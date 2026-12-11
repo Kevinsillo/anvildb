@@ -68,6 +68,8 @@ The buffer (`core/src/buffer.rs`) tracks which collections have pending (unflush
 - **Timer flush**: a background thread rewrites all dirty collections every `flush_interval_secs` (default 5s)
 - **Drop/shutdown**: the `Drop` impl stops the thread and flushes remaining dirty collections
 
+Changing the encryption rewrites every file in two phases (`core/src/storage/rekey.rs`): new files are staged, then a `rekey.json` marker commits the change. Whoever finds the marker (on open or before writing) finishes the replacement.
+
 ## Compression + Encryption
 
 The codec (`core/src/storage/codec.rs`) handles all data encoding/decoding:

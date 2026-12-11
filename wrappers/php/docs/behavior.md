@@ -8,6 +8,7 @@ What AnvilDB does and does not do.
 - [Schema and indexes](#schema-and-indexes)
 - [Concurrency and durability](#concurrency-and-durability)
 - [Drivers and deployment](#drivers-and-deployment)
+- [CSV](#csv)
 - [Storage](#storage)
 
 ## Limitations
@@ -38,6 +39,9 @@ What AnvilDB does and does not do.
 
 - `where('f', '=', null)` matches documents where `f` is `null` **or** absent. `where('f', '!=', null)` matches those with a value. There is no way to match only one of "absent" and "`null`".
 - String comparisons, `contains` included, are case-sensitive.
+- An unknown operator, sort direction, join type or aggregation function throws.
+- Joins match nothing on a `null` or missing field, as in SQL.
+- With `groupBy`, sorting, `limit` and `offset` apply to the groups, which otherwise come in order of first appearance.
 - `<`, `>`, `between` compare number with number or string with string. Dates stored as ISO 8601 text (`2026-01-31T09:00:00`) therefore compare correctly.
 - Filters apply to top-level fields only; there is no syntax for nested fields. `contains` also checks whether an array holds a value.
 
@@ -59,7 +63,8 @@ What AnvilDB does and does not do.
 - By default every write is on disk (handed to the operating system) when the call returns. There is no `fsync`, so a power failure can lose recent writes.
 - Files are replaced atomically: a process killed mid-write leaves the previous version.
 - With `configureBuffer($maxDocs > 1)`, writes are kept in memory until flushed. The lock is held meanwhile, and a killed process loses them. `close()`, `shutdown()` and normal script end flush.
-- Interrupting `encrypt()` or `decrypt()` can leave files in mixed state: back up first.
+- `encrypt()` and `decrypt()` are all or nothing: if the process dies midway, the next open finishes or discards the change.
+- A bug in the engine is reported as an exception with code `1900`; close the database and open it again.
 - The lock relies on the filesystem; network filesystems may not honor it.
 
 ## Drivers and deployment
@@ -75,6 +80,13 @@ What AnvilDB does and does not do.
 - `anvildb-server` needs the execute bit. If your deployment drops it, run `chmod +x lib/*/anvildb-server`.
 - Every user that writes to a database needs write permission on its directory and subdirectories.
 
+## CSV
+
+CSV has no types, so a round trip is not exact:
+
+- `exportCsv()` writes every field found in any document; `null` and missing become an empty cell, and an empty string too.
+- `importCsv()` turns JSON numbers, `true`, `false`, `null`, arrays and objects into values, even if they were exported from a string (`"41"` comes back as `41`). `007`, `+34600000000` and `id` stay text.
+
 ## Storage
 
 | Path | Content |
@@ -82,7 +94,7 @@ What AnvilDB does and does not do.
 | `metadata.json` | Format version and whether the database is encrypted |
 | `collections/<name>.anvil` | One JSON document per line, compressed with raw deflate, then AES-256-GCM if encrypted (12-byte nonce first) |
 | `collections/<name>.def` | Schema and index declarations (JSON) |
-| `indexes/` | Index snapshots, not read back |
+| `indexes/` | Index snapshots, not read back. Removed when encryption changes |
 | `.lock` | Write lock, always empty |
 
 To inspect an unencrypted collection without PHP:

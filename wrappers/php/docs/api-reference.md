@@ -63,7 +63,7 @@ Encrypts an unencrypted database. Rewrites all collection and index files with A
 
 ### `decrypt(string $key): void`
 
-Decrypts an encrypted database. Rewrites all files without encryption.
+Decrypts an encrypted database. Rewrites all files without encryption. Throws if `$key` is not the current one.
 
 ### `clearCache(): void`
 
@@ -155,11 +155,11 @@ Returns the total number of documents.
 
 ### `exportCsv(string $filePath, ?array $fields = null): int`
 
-Exports the collection to a CSV file. Returns the number of exported documents. If `$fields` is null, infers columns from the first document.
+Exports the collection to a CSV file. Returns the number of exported documents. If `$fields` is null, uses every field found in any document.
 
 ### `importCsv(string $filePath): int`
 
-Imports documents from a CSV file (first row = headers). Returns the number of imported documents. Inserts in batches of 1000.
+Imports documents from a CSV file (first row = headers). Returns the number of imported documents. Inserts in batches of 1000. See [CSV](behavior.md#csv) for how cells are converted.
 
 ### `createIndex(string|array $field, string $type = 'hash'): void`
 

@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use crate::buffer::WriteBuffer;
@@ -19,7 +20,7 @@ use crate::collection::manager;
 use crate::error::{DbError, DbResult};
 use crate::storage::lock::DbLock;
 use crate::storage::metadata::DbMetadata;
-use crate::storage::{codec, definition, file_storage};
+use crate::storage::{codec, definition, file_storage, rekey};
 
 pub type Collections = HashMap<String, LazyCollection>;
 
@@ -83,10 +84,18 @@ impl Store {
     pub fn exclusive<T>(&self, f: impl FnOnce() -> DbResult<T>) -> DbResult<T> {
         let mut lock: MutexGuard<Option<DbLock>> = self.lock.lock().map_err(poisoned)?;
         if lock.is_none() {
-            *lock = Some(DbLock::acquire(&self.data_path)?);
+            let acquired = DbLock::acquire(&self.data_path)?;
+            // Another process may have died while changing the encryption
+            rekey::complete(&self.data_path)?;
+            *lock = Some(acquired);
         }
 
-        let result = f();
+        // A panic poisons this mutex, so this engine will not write again:
+        // let go of the database lock for other processes
+        let result = panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+            *lock = None;
+            panic::resume_unwind(payload)
+        });
 
         if !self.buffer.has_dirty() {
             *lock = None;
@@ -251,5 +260,28 @@ impl Store {
             }
         }
         first_error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer::WriteBufferConfig;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn a_panic_while_writing_does_not_keep_the_database_locked() {
+        let dir = TempDir::new();
+        let buffer = WriteBuffer::new(WriteBufferConfig::default());
+        let store = Store::new(dir.path(), Collections::new(), buffer, None);
+
+        let panicked = panic::catch_unwind(AssertUnwindSafe(|| {
+            store.exclusive(|| -> DbResult<()> { panic!("bug") })
+        }));
+        assert!(panicked.is_err());
+
+        let lock = fs::File::open(format!("{}/.lock", dir.path())).unwrap();
+        assert!(lock.try_lock().is_ok());
+        assert!(matches!(store.exclusive(|| Ok(())), Err(DbError::LockError(_))));
     }
 }

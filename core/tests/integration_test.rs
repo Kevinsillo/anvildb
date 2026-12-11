@@ -1078,12 +1078,8 @@ fn test_wrong_key_fails() {
         engine.flush().unwrap();
     }
 
-    // Reopen with wrong key — should fail when trying to read data
-    {
-        let engine = Engine::open(&path, Some(&wrong_key)).unwrap();
-        let result = engine.find_by_id("data", "1");
-        assert!(result.is_err());
-    }
+    // Reopening with the wrong key fails right away
+    assert!(Engine::open(&path, Some(&wrong_key)).is_err());
 
     cleanup(&path);
 }

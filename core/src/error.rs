@@ -16,6 +16,7 @@ pub enum DbError {
     EncryptionRequired,
     EncryptionError(String),
     DecryptionFailed(String),
+    Internal(String),
 }
 
 impl fmt::Display for DbError {
@@ -56,6 +57,9 @@ impl fmt::Display for DbError {
             DbError::DecryptionFailed(msg) => {
                 write!(f, "Decryption failed: {}", msg)
             }
+            DbError::Internal(msg) => {
+                write!(f, "Internal error, close and reopen the database: {}", msg)
+            }
         }
     }
 }
@@ -74,6 +78,7 @@ impl DbError {
     ///   - 1600 = Lock errors
     ///   - 1700 = Encryption errors
     ///   - 1800 = Argument errors
+    ///   - 1900 = Internal errors (a bug in the engine)
     pub fn code(&self) -> i32 {
         match self {
             DbError::Io(_) => 1000,
@@ -89,6 +94,7 @@ impl DbError {
             DbError::EncryptionError(_) => 1701,
             DbError::DecryptionFailed(_) => 1702,
             DbError::InvalidArgument(_) => 1800,
+            DbError::Internal(_) => 1900,
         }
     }
 }

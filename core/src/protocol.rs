@@ -5,6 +5,8 @@
 //! `{"ok": true, "data": ...}` or `{"ok": false, "error": "...", "error_code": n}`,
 //! plus `"warnings": [...]` when there are any.
 
+use std::panic::{self, AssertUnwindSafe};
+
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Map, Value};
@@ -58,9 +60,23 @@ pub fn response(result: DbResult<Value>, warnings: Vec<String>) -> String {
     Value::Object(body).to_string()
 }
 
+/// Turn a panic into an error: letting it reach the caller would kill the
+/// process that embeds the engine.
+pub fn guard<T>(f: impl FnOnce() -> DbResult<T>) -> DbResult<T> {
+    panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        let reason = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("unknown panic");
+        Err(DbError::Internal(reason.to_string()))
+    })
+}
+
 /// Answer one request against an open database.
 pub fn handle(engine: &Engine, request: &str) -> String {
-    let result = Request::parse(request).and_then(|request| execute(engine, &request));
+    let result =
+        Request::parse(request).and_then(|request| guard(|| execute(engine, &request)));
     response(result, engine.take_warnings())
 }
 
@@ -68,7 +84,7 @@ pub fn handle(engine: &Engine, request: &str) -> String {
 pub fn open(path: &str, encryption_key: Option<&str>) -> DbResult<Engine> {
     // A malformed key must fail: ignoring it would create an unencrypted database
     let key = encryption_key.map(parse_key).transpose()?;
-    Engine::open(path, key.as_ref())
+    guard(|| Engine::open(path, key.as_ref()))
 }
 
 fn parse_key(hex: &str) -> DbResult<[u8; 32]> {
@@ -447,6 +463,38 @@ mod tests {
         data(&db, "create_collection", json!({"name": "c"}));
 
         let request = r#"{"cmd":"query","params":{"spec":{"collection":"c","filterz":[]}}}"#;
+        assert_eq!(error_code(&db, request), 1500);
+    }
+
+    #[test]
+    fn a_panic_becomes_an_error() {
+        let result: DbResult<()> = guard(|| panic!("boom {}", 1));
+        assert!(matches!(result, Err(DbError::Internal(reason)) if reason == "boom 1"));
+    }
+
+    #[test]
+    fn unknown_query_values_are_rejected() {
+        let dir = TempDir::new();
+        let db = open(dir.path(), None).unwrap();
+        data(&db, "create_collection", json!({"name": "c"}));
+
+        let join = json!({"collection": "c", "left_field": "a", "right_field": "b", "join_type": "outer"});
+        for spec in [
+            json!({"filters": [{"field": "a", "op": "=~", "value": 1}]}),
+            json!({"filters": [{"field": "a", "op": "in", "value": 1}]}),
+            json!({"filters": [{"field": "a", "op": "between", "value": [1]}]}),
+            json!({"order_by": {"field": "a", "dir": "down"}}),
+            json!({"joins": [join]}),
+            json!({"aggregate": [{"function": "total", "field": "a"}]}),
+            json!({"aggregate": [{"function": "sum"}]}),
+        ] {
+            let mut spec = spec;
+            spec["collection"] = "c".into();
+            let request = json!({"cmd": "query", "params": {"spec": spec}}).to_string();
+            assert_eq!(error_code(&db, &request), 1500);
+        }
+        // A typo must not turn a bulk delete into a silent no-op either
+        let request = r#"{"cmd":"delete_where","params":{"collection":"c","filter":[{"field":"a","op":"eq","value":1}]}}"#;
         assert_eq!(error_code(&db, request), 1500);
     }
 

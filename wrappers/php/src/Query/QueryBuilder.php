@@ -170,7 +170,7 @@ class QueryBuilder
         $this->filters[] = [
             'field' => $field,
             'op' => 'in',
-            'value' => $values,
+            'value' => array_values($values),
         ];
         return $this;
     }
@@ -190,7 +190,7 @@ class QueryBuilder
         $this->filters[] = [
             'field' => $field,
             'op' => 'not_in',
-            'value' => $values,
+            'value' => array_values($values),
         ];
         return $this;
     }

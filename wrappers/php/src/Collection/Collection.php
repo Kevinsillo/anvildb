@@ -602,10 +602,11 @@ class Collection
     /**
      * Export all documents to a CSV file.
      *
-     * Nested arrays and objects are JSON-encoded in the CSV cells.
+     * Nested arrays, objects and booleans are written as JSON in the CSV cells,
+     * and `null` as an empty cell.
      *
      * @param string             $filePath Absolute or relative path for the output CSV file
-     * @param array<string>|null $fields   Column names to export. If `null`, infers columns from the first document's keys.
+     * @param array<string>|null $fields   Column names to export. If `null`, every field found in any document.
      *
      * @return int Number of documents exported (0 if collection is empty)
      *
@@ -628,8 +629,8 @@ class Collection
             return 0;
         }
 
-        // Use provided fields or infer from first document
-        $fields = $fields ?? array_keys($docs[0]);
+        // The union of all documents: fields may be missing from some of them
+        $fields ??= array_keys(array_reduce($docs, fn (array $all, array $doc) => $all + $doc, []));
 
         $fp = fopen($filePath, 'w');
         if ($fp === false) {
@@ -637,16 +638,16 @@ class Collection
         }
 
         // Header
-        fputcsv($fp, $fields);
+        fputcsv($fp, $fields, escape: '');
 
         // Rows
         foreach ($docs as $doc) {
             $row = [];
             foreach ($fields as $field) {
                 $val = $doc[$field] ?? null;
-                $row[] = is_array($val) || is_object($val) ? json_encode($val) : $val;
+                $row[] = is_array($val) || is_bool($val) ? json_encode($val, JSON_THROW_ON_ERROR) : $val;
             }
-            fputcsv($fp, $row);
+            fputcsv($fp, $row, escape: '');
         }
 
         fclose($fp);
@@ -656,8 +657,9 @@ class Collection
     /**
      * Import documents from a CSV file into the collection.
      *
-     * The first row is used as field names (headers). Numeric, boolean, and null
-     * values are auto-cast. JSON-encoded cells are decoded back to arrays/objects.
+     * The first row is used as field names (headers). Cells written as JSON numbers,
+     * `true`, `false`, `null`, arrays or objects are converted; anything else stays
+     * a string, including `007` or `+34600000000`. Empty cells become `null`, and `id` is always text.
      * Documents are inserted in batches of 1000 for performance.
      *
      * @param string $filePath Absolute or relative path to the CSV file
@@ -681,28 +683,27 @@ class Collection
         }
 
         // First row is header
-        $headers = fgetcsv($fp);
+        $headers = fgetcsv($fp, escape: '');
         if ($headers === false) {
             fclose($fp);
             return 0;
         }
+        // Spreadsheets often start UTF-8 files with a byte order mark
+        $headers[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $headers[0]);
 
         $batch = [];
         $total = 0;
 
-        while (($row = fgetcsv($fp)) !== false) {
+        while (($row = fgetcsv($fp, escape: '')) !== false) {
+            // A blank line is not a document
+            if ($row === [null]) {
+                continue;
+            }
             $doc = [];
             foreach ($headers as $i => $field) {
-                $val = $row[$i] ?? null;
-                // Try to decode JSON values (arrays, objects)
-                if ($val !== null && $val !== '') {
-                    $decoded = json_decode($val, true);
-                    $doc[$field] = ($decoded !== null && json_last_error() === JSON_ERROR_NONE && (is_array($decoded) || is_object($decoded)))
-                        ? $decoded
-                        : $this->castValue($val);
-                } else {
-                    $doc[$field] = null;
-                }
+                $cell = $row[$i] ?? '';
+                // Ids are text: as a number the document could not be found again
+                $doc[$field] = $field === 'id' && $cell !== '' ? $cell : $this->parseCell($cell);
             }
             $batch[] = $doc;
 
@@ -740,15 +741,15 @@ class Collection
         return $data ?: new \stdClass();
     }
 
-    private function castValue(string $val): mixed
+    private function parseCell(string $cell): mixed
     {
-        if ($val === 'true') return true;
-        if ($val === 'false') return false;
-        if ($val === 'null') return null;
-        if (is_numeric($val)) {
-            return str_contains($val, '.') ? (float) $val : (int) $val;
+        if ($cell === '') {
+            return null;
         }
-        return $val;
+        $value = json_decode($cell, true, 512, JSON_BIGINT_AS_STRING);
+
+        // Quoted text and integers too big for PHP are kept as written
+        return json_last_error() === JSON_ERROR_NONE && !is_string($value) ? $value : $cell;
     }
 
     /**

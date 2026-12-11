@@ -65,7 +65,7 @@ Params ending in `?` are optional.
 
 ## Filters
 
-A filter is `{"field": "age", "op": ">", "value": 18}`; `filter` takes an array of them, all of which must match. Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `between` (`[min, max]`), `in`, `not_in`.
+A filter is `{"field": "age", "op": ">", "value": 18}`; `filter` takes an array of them, all of which must match. Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `between` (`[min, max]`), `in`, `not_in` (both take an array). Unknown values are errors.
 
 ## Query spec
 
@@ -80,7 +80,7 @@ A filter is `{"field": "age", "op": ">", "value": 18}`; `filter` takes an array 
 }
 ```
 
-Only `collection` is required. To aggregate, add `"aggregate": [{"function": "sum", "field": "total", "alias": "sum"}]`, or `"group_by": {"fields": ["user_id"], "aggregations": [...]}`. Functions: `sum`, `avg`, `min`, `max`, `count`.
+Only `collection` is required. To aggregate, add `"aggregate": [{"function": "sum", "field": "total", "alias": "sum"}]`, or `"group_by": {"fields": ["user_id"], "aggregations": [...]}`. Functions: `sum`, `avg`, `min`, `max`, `count`; all but `count` need a `field`. `order_by`, `offset` and `limit` apply to the groups.
 
 ## anvildb-server
 

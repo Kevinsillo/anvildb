@@ -11,9 +11,9 @@ use crate::error::{DbError, DbResult};
 use crate::index::hash_index::HashIndex;
 use crate::index::range_index::RangeIndex;
 use crate::index::unique_index::UniqueIndex;
-use crate::query::builder::{self, Filter, QuerySpec};
+use crate::query::builder::{self, Filter, Op, QuerySpec};
 use crate::query::engine as qe;
-use crate::storage::file_storage;
+use crate::storage::{codec, file_storage, rekey};
 use crate::storage::lock::DbLock;
 use crate::storage::metadata::DbMetadata;
 use crate::store::{Collections, Store};
@@ -69,15 +69,18 @@ fn index_name(fields: &str, composite_allowed: bool) -> DbResult<String> {
     Ok(parts.join(","))
 }
 
-fn save_indexes(col: &Collection, data_path: &str, key: Option<&[u8; 32]>) -> DbResult<()> {
-    for idx in col.hash_indexes.values() {
-        idx.save(data_path, &col.name, key)?;
-    }
-    for idx in col.unique_indexes.values() {
-        idx.save(data_path, &col.name, key)?;
-    }
-    for idx in col.range_indexes.values() {
-        idx.save(data_path, &col.name, key)?;
+/// Fail on a wrong key instead of letting it create files the right one cannot
+/// read. Decrypting the smallest collection is enough to tell; a database with no
+/// collections has nothing to check against.
+fn verify_key(data_path: &str, names: &[String], key: &[u8; 32]) -> DbResult<()> {
+    let smallest = names
+        .iter()
+        .map(|name| file_storage::collection_path(data_path, name))
+        .filter_map(|path| Some((path.metadata().ok()?.len(), path)))
+        .min();
+
+    if let Some((_, path)) = smallest {
+        codec::decode_raw(&std::fs::read(path)?, Some(key))?;
     }
     Ok(())
 }
@@ -99,6 +102,12 @@ impl Engine {
         file_storage::ensure_collections_dir(data_path)?;
         file_storage::ensure_indexes_dir(data_path)?;
 
+        // Finish an encryption change interrupted by a crash
+        if rekey::is_pending(data_path) {
+            let _lock = DbLock::acquire(data_path)?;
+            rekey::complete(data_path)?;
+        }
+
         let (mut metadata, mut existed) = DbMetadata::load(data_path)?;
         let mut names = file_storage::list_collection_files(data_path)?;
         let legacy = names.iter().any(|n| file_storage::has_legacy_file(data_path, n));
@@ -118,8 +127,9 @@ impl Engine {
             }
         }
 
-        if metadata.encrypted && encryption_key.is_none() {
-            return Err(DbError::EncryptionRequired);
+        if metadata.encrypted {
+            let key = encryption_key.ok_or(DbError::EncryptionRequired)?;
+            verify_key(data_path, &names, key)?;
         }
 
         let mut initial_warnings: Vec<String> = Vec::new();
@@ -219,10 +229,15 @@ impl Engine {
     }
 
     /// Decrypt an encrypted database. Rewrites all files without encryption.
-    pub fn decrypt(&self, _key: &[u8; 32]) -> DbResult<()> {
+    pub fn decrypt(&self, key: &[u8; 32]) -> DbResult<()> {
+        if self.store.key()?.is_some_and(|current| current != *key) {
+            return Err(DbError::DecryptionFailed("Key does not match the database".into()));
+        }
         self.rekey(None)
     }
 
+    /// Rewrite every collection with another key, all or nothing even if the
+    /// process dies midway (see [`rekey`]).
     fn rekey(&self, new_key: Option<[u8; 32]>) -> DbResult<()> {
         self.store.exclusive(|| {
             self.store.flush_pending()?;
@@ -233,25 +248,21 @@ impl Engine {
                 return Err(DbError::EncryptionError(format!("Database is {} encrypted", state)));
             }
 
-            let names = file_storage::list_collection_files(&self.data_path)?;
             let mut collections = self.collections.write().map_err(poisoned)?;
-
-            // Read everything with the current key before rewriting anything
-            for name in &names {
-                self.store.refresh(&mut collections, name)?;
-            }
-            for name in &names {
-                let col = collections
-                    .get_mut(name)
-                    .and_then(|lc| lc.as_loaded_mut())
-                    .ok_or_else(|| DbError::CollectionNotFound(name.to_string()))?;
-                self.store.persist(name, col, new_key.as_ref())?;
-                save_indexes(col, &self.data_path, new_key.as_ref())?;
+            rekey::discard_staged(&self.data_path)?;
+            for name in file_storage::list_collection_files(&self.data_path)? {
+                let col = self.store.refresh(&mut collections, &name)?;
+                let data = codec::encode_docs(&col.documents, new_key.as_ref())?;
+                rekey::stage(&self.data_path, &name, &data)?;
             }
 
             metadata.encrypted = new_key.is_some();
-            metadata.save(&self.data_path)?;
-            self.store.set_key(new_key)
+            rekey::commit(&self.data_path, &metadata)?;
+            self.store.set_key(new_key)?;
+            // Reloaded from the new files on next use
+            collections.clear();
+            self.store.clear_cache();
+            rekey::complete(&self.data_path)
         })
     }
 
@@ -384,7 +395,7 @@ impl Engine {
             .flatten()
             .map(|(field, value)| Filter {
                 field: field.clone(),
-                op: "=".into(),
+                op: Op::Eq,
                 value: value.clone(),
             })
             .collect();
@@ -1023,5 +1034,107 @@ mod tests {
         }
 
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    // -- Joins and grouping --
+
+    #[test]
+    fn null_values_do_not_join() {
+        let dir = Dir::new("join_null");
+        let engine = dir.open();
+        engine.create_collection("a").unwrap();
+        engine.create_collection("b").unwrap();
+        engine.insert("a", r#"{"id":"a1","k":null}"#).unwrap();
+        engine.insert("b", r#"{"id":"b1","k":null}"#).unwrap();
+        let join = |kind: &str| {
+            format!(r#"{{"collection":"a","joins":[{{"collection":"b","join_type":"{kind}","left_field":"k","right_field":"k"}}]}}"#)
+        };
+
+        assert!(engine.query(&join("inner")).unwrap().is_empty());
+        let left = engine.query(&join("left")).unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left[0].get("b_id").is_none());
+    }
+
+    #[test]
+    fn groups_can_be_sorted_and_paginated() {
+        let dir = Dir::new("group_order");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine
+            .bulk_insert("c", r#"[{"g":"x","n":1},{"g":"y","n":5},{"g":"z","n":3},{"g":"x","n":1}]"#)
+            .unwrap();
+        let groups = |extra: &str| {
+            let query = format!(
+                r#"{{"collection":"c","group_by":{{"fields":["g"],"aggregations":[{{"function":"sum","field":"n","alias":"t"}}]}}{extra}}}"#
+            );
+            let rows = engine.query(&query).unwrap();
+            rows.iter().map(|row| row["g"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+
+        assert_eq!(groups(""), ["x", "y", "z"]);
+        assert_eq!(groups(r#","order_by":{"field":"t","dir":"desc"},"offset":1,"limit":1"#), ["z"]);
+    }
+
+    // -- Changing the encryption --
+
+    /// Leave the files as a process that died while encrypting would.
+    fn interrupted_encryption(dir: &Dir, committed: bool) {
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.insert("c", r#"{"id":"1"}"#).unwrap();
+        drop(engine);
+
+        let docs = [serde_json::json!({"id": "1"})];
+        rekey::stage(&dir.0, "c", &codec::encode_docs(&docs, Some(&KEY)).unwrap()).unwrap();
+        if committed {
+            rekey::commit(&dir.0, &DbMetadata { version: 3, encrypted: true }).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_committed_encryption_is_completed_on_open() {
+        let dir = Dir::new("rekey_committed");
+        interrupted_encryption(&dir, true);
+
+        let engine = Engine::open(&dir.0, Some(&KEY)).unwrap();
+        assert_eq!(engine.find_by_id("c", "1").unwrap()["id"], "1");
+        assert!(DbMetadata::load(&dir.0).unwrap().0.encrypted);
+        assert!(!rekey::is_pending(&dir.0));
+    }
+
+    #[test]
+    fn an_uncommitted_encryption_changes_nothing() {
+        let dir = Dir::new("rekey_uncommitted");
+        interrupted_encryption(&dir, false);
+
+        assert_eq!(dir.open().find_by_id("c", "1").unwrap()["id"], "1");
+        assert!(!DbMetadata::load(&dir.0).unwrap().0.encrypted);
+    }
+
+    #[test]
+    fn decrypt_requires_the_current_key() {
+        let dir = Dir::new("decrypt_key");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.insert("c", r#"{"id":"1"}"#).unwrap();
+        engine.create_index("c", "id", "hash").unwrap();
+        engine.encrypt(&KEY).unwrap();
+
+        assert!(matches!(engine.decrypt(&[8; 32]), Err(DbError::DecryptionFailed(_))));
+        engine.decrypt(&KEY).unwrap();
+        assert_eq!(engine.find_by_id("c", "1").unwrap()["id"], "1");
+    }
+
+    #[test]
+    fn a_wrong_key_does_not_open_the_database() {
+        let dir = Dir::new("wrong_key");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.encrypt(&KEY).unwrap();
+        drop(engine);
+
+        assert!(matches!(Engine::open(&dir.0, Some(&[8; 32])), Err(DbError::DecryptionFailed(_))));
+        assert!(Engine::open(&dir.0, Some(&KEY)).is_ok());
     }
 }

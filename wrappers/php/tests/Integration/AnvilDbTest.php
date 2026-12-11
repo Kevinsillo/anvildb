@@ -499,6 +499,73 @@ class AnvilDbTest extends TestCase
         $this->assertSame(getenv('ANVILDB_DRIVER') ?: 'ffi', $db->getDriverName());
     }
 
+    public function testCsvKeepsTextThatLooksNumeric(): void
+    {
+        $dir = $this->freshDir();
+        mkdir($dir);
+        $csv = "{$dir}/in.csv";
+        file_put_contents($csv, "\xEF\xBB\xBFcode,phone,age,ratio,ok,big,note\n"
+            . "007,+34600000000,41,1.5,false,12345678901234567890,\"\"\"quoted\"\"\"\n\n");
+
+        $this->db->createCollection('csv');
+        $collection = $this->db->collection('csv');
+        $this->assertSame(1, $collection->importCsv($csv));
+
+        $doc = $collection->all()[0];
+        unset($doc['id']);
+        ksort($doc);
+        $expected = [
+            'code' => '007',
+            'phone' => '+34600000000',
+            'age' => 41,
+            'ratio' => 1.5,
+            'ok' => false,
+            'big' => '12345678901234567890',
+            'note' => '"quoted"',
+        ];
+        ksort($expected);
+        $this->assertSame($expected, $doc);
+    }
+
+    public function testCsvExportIncludesEveryFieldAndSurvivesImport(): void
+    {
+        $dir = $this->freshDir();
+        mkdir($dir);
+        $csv = "{$dir}/out.csv";
+        $this->db->createCollection('source');
+        $this->db->createCollection('copy');
+        $documents = [
+            ['id' => '1', 'active' => false],
+            ['id' => '2', 'active' => true, 'tags' => ['a'], 'path' => 'C:\\"x"'],
+        ];
+        $this->db->collection('source')->bulkInsert($documents);
+
+        $this->db->collection('source')->exportCsv($csv);
+        $this->db->collection('copy')->importCsv($csv);
+
+        $copy = $this->db->collection('copy');
+        $this->assertSame(false, $copy->find('1')['active'] ?? null);
+        $this->assertSame(['a'], $copy->find('2')['tags']);
+        $this->assertSame($documents[1]['path'], $copy->find('2')['path']);
+    }
+
+    public function testWhereInAcceptsArraysWithGaps(): void
+    {
+        $this->db->createCollection('gaps');
+        $collection = $this->db->collection('gaps');
+        $collection->insert(['n' => 2]);
+
+        $this->assertCount(1, $collection->whereIn('n', array_filter([0, 2]))->get());
+    }
+
+    public function testMisspelledOperatorIsAnError(): void
+    {
+        $this->db->createCollection('ops');
+
+        $this->expectException(AnvilDbException::class);
+        $this->db->collection('ops')->where('n', '=>', 1)->get();
+    }
+
     private function freshDir(): string
     {
         $dir = sys_get_temp_dir() . '/anvildb_it_' . bin2hex(random_bytes(6));

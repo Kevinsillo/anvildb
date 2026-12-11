@@ -3,49 +3,38 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::error::{DbError, DbResult};
-use crate::query::builder::{Aggregation, Filter, GroupBy, JoinClause, OrderBy, QuerySpec};
+use crate::query::builder::{
+    AggregateFunction, Aggregation, Filter, GroupBy, JoinClause, JoinType, Op, OrderBy, QuerySpec,
+    SortDirection,
+};
 
 /// Execute a query against a set of documents.
-/// Returns the filtered, sorted, and paginated results.
-/// If aggregations are present, returns aggregation results instead.
 pub fn execute_query(docs: &[Value], spec: &QuerySpec) -> DbResult<Vec<Value>> {
-    // Filter
-    let filtered: Vec<Value> = docs
+    let matching = docs
         .iter()
         .filter(|doc| matches_filters(doc, &spec.filters))
         .cloned()
         .collect();
+    Ok(shape_results(matching, spec))
+}
 
-    // Aggregations
-    if let Some(ref group_by) = spec.group_by {
-        return execute_group_by(&filtered, group_by);
-    }
-    if !spec.aggregate.is_empty() {
-        let result = execute_aggregations(&filtered, &spec.aggregate);
-        return Ok(vec![result]);
-    }
+/// Turn the matching rows into the result: aggregate or group them, then sort
+/// and paginate whatever came out.
+fn shape_results(rows: Vec<Value>, spec: &QuerySpec) -> Vec<Value> {
+    let mut results = match &spec.group_by {
+        Some(group_by) => execute_group_by(&rows, group_by),
+        None if !spec.aggregate.is_empty() => vec![execute_aggregations(&rows, &spec.aggregate)],
+        None => rows,
+    };
 
-    let mut results = filtered;
-
-    // Sort
-    if let Some(ref order_by) = spec.order_by {
+    if let Some(order_by) = &spec.order_by {
         sort_documents(&mut results, order_by);
     }
-
-    // Offset
-    let offset = spec.offset.unwrap_or(0);
-    if offset > 0 && offset < results.len() {
-        results = results[offset..].to_vec();
-    } else if offset >= results.len() && !results.is_empty() {
-        results.clear();
-    }
-
-    // Limit
+    results.drain(..spec.offset.unwrap_or(0).min(results.len()));
     if let Some(limit) = spec.limit {
         results.truncate(limit);
     }
-
-    Ok(results)
+    results
 }
 
 /// Count documents matching the given filters.
@@ -64,45 +53,45 @@ pub fn matches_filters(doc: &Value, filters: &[Filter]) -> bool {
 fn matches_filter(doc: &Value, filter: &Filter) -> bool {
     let field_val = doc.get(&filter.field);
 
-    match filter.op.as_str() {
-        "=" | "==" => match field_val {
+    match filter.op {
+        Op::Eq => match field_val {
             Some(v) => values_equal(v, &filter.value),
             None => filter.value.is_null(),
         },
-        "!=" | "<>" => match field_val {
+        Op::Ne => match field_val {
             Some(v) => !values_equal(v, &filter.value),
             None => !filter.value.is_null(),
         },
-        ">" => match field_val {
+        Op::Gt => match field_val {
             Some(v) => compare_values(v, &filter.value) == Some(std::cmp::Ordering::Greater),
             None => false,
         },
-        "<" => match field_val {
+        Op::Lt => match field_val {
             Some(v) => compare_values(v, &filter.value) == Some(std::cmp::Ordering::Less),
             None => false,
         },
-        ">=" => match field_val {
+        Op::Ge => match field_val {
             Some(v) => matches!(
                 compare_values(v, &filter.value),
                 Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
             ),
             None => false,
         },
-        "<=" => match field_val {
+        Op::Le => match field_val {
             Some(v) => matches!(
                 compare_values(v, &filter.value),
                 Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
             ),
             None => false,
         },
-        "contains" => match (field_val, &filter.value) {
+        Op::Contains => match (field_val, &filter.value) {
             (Some(Value::String(haystack)), Value::String(needle)) => {
                 haystack.contains(needle.as_str())
             }
             (Some(Value::Array(arr)), needle) => arr.iter().any(|v| values_equal(v, needle)),
             _ => false,
         },
-        "between" => match (field_val, &filter.value) {
+        Op::Between => match (field_val, &filter.value) {
             (Some(v), Value::Array(range)) if range.len() == 2 => {
                 matches!(
                     compare_values(v, &range[0]),
@@ -114,16 +103,15 @@ fn matches_filter(doc: &Value, filter: &Filter) -> bool {
             }
             _ => false,
         },
-        "in" => match (field_val, &filter.value) {
+        Op::In => match (field_val, &filter.value) {
             (Some(v), Value::Array(list)) => list.iter().any(|item| values_equal(v, item)),
             _ => false,
         },
-        "not_in" => match (field_val, &filter.value) {
+        Op::NotIn => match (field_val, &filter.value) {
             (Some(v), Value::Array(list)) => !list.iter().any(|item| values_equal(v, item)),
             (None, Value::Array(_)) => true,
             _ => false,
         },
-        _ => false,
     }
 }
 
@@ -176,40 +164,14 @@ pub fn execute_join_query(
             &join.left_field,
             &join.right_field,
             &prefix,
-            &join.join_type,
+            join.join_type,
         );
     }
 
     // 3. Apply filters AFTER all joins (filters can reference joined fields)
     results.retain(|doc| matches_filters(doc, &spec.filters));
 
-    // Aggregations
-    if let Some(ref group_by) = spec.group_by {
-        return execute_group_by(&results, group_by);
-    }
-    if !spec.aggregate.is_empty() {
-        let result = execute_aggregations(&results, &spec.aggregate);
-        return Ok(vec![result]);
-    }
-
-    // 4. Sort
-    if let Some(ref order_by) = spec.order_by {
-        sort_documents(&mut results, order_by);
-    }
-
-    // 5. Offset + Limit
-    let offset = spec.offset.unwrap_or(0);
-    if offset > 0 && offset < results.len() {
-        results = results[offset..].to_vec();
-    } else if offset >= results.len() && !results.is_empty() {
-        results.clear();
-    }
-
-    if let Some(limit) = spec.limit {
-        results.truncate(limit);
-    }
-
-    Ok(results)
+    Ok(shape_results(results, spec))
 }
 
 /// Perform a hash join between left and right document sets.
@@ -219,22 +181,21 @@ fn hash_join(
     left_field: &str,
     right_field: &str,
     prefix: &str,
-    join_type: &str,
+    join_type: JoinType,
 ) -> Vec<Value> {
     // Build hash index on the right side: right_field_value -> Vec<&Value>
     let mut index: HashMap<String, Vec<&Value>> = HashMap::new();
     for doc in right {
-        if let Some(val) = doc.get(right_field) {
-            let key = value_to_hash_key(val);
+        if let Some(key) = join_key(doc, right_field) {
             index.entry(key).or_default().push(doc);
         }
     }
 
-    let is_left_join = join_type == "left";
+    let is_left_join = join_type == JoinType::Left;
     let mut output = Vec::new();
 
     for left_doc in left {
-        let key = left_doc.get(left_field).map(value_to_hash_key);
+        let key = join_key(left_doc, left_field);
         let matches = key.as_ref().and_then(|k| index.get(k));
 
         match matches {
@@ -256,13 +217,19 @@ fn hash_join(
     output
 }
 
+/// Key a document joins on. As in SQL, a missing or null value joins nothing.
+fn join_key(doc: &Value, field: &str) -> Option<String> {
+    doc.get(field)
+        .filter(|value| !value.is_null())
+        .map(value_to_hash_key)
+}
+
 /// Convert a JSON value to a string key for hash-based lookups.
 fn value_to_hash_key(val: &Value) -> String {
     match val {
         Value::String(s) => format!("s:{}", s),
         Value::Number(n) => format!("n:{}", n),
         Value::Bool(b) => format!("b:{}", b),
-        Value::Null => "null".to_string(),
         other => format!("j:{}", other),
     }
 }
@@ -279,6 +246,10 @@ fn merge_documents(left: &Value, right: &Value, prefix: &str) -> Value {
     merged
 }
 
+fn default_alias(agg: &Aggregation) -> String {
+    format!("{}_{}", agg.function.name(), agg.field.as_deref().unwrap_or("*"))
+}
+
 /// Execute aggregations on a set of documents (no grouping).
 /// Returns a single JSON object with the aggregation results.
 fn execute_aggregations(docs: &[Value], aggregations: &[Aggregation]) -> Value {
@@ -288,9 +259,9 @@ fn execute_aggregations(docs: &[Value], aggregations: &[Aggregation]) -> Value {
         let alias = agg
             .alias
             .clone()
-            .unwrap_or_else(|| format!("{}_{}", agg.function, agg.field.as_deref().unwrap_or("*")));
+            .unwrap_or_else(|| default_alias(agg));
 
-        let value = compute_aggregation(docs, &agg.function, agg.field.as_deref());
+        let value = compute_aggregation(docs, agg.function, agg.field.as_deref());
         result.insert(alias, value);
     }
 
@@ -298,10 +269,10 @@ fn execute_aggregations(docs: &[Value], aggregations: &[Aggregation]) -> Value {
 }
 
 /// Execute group_by with aggregations.
-/// Returns one JSON object per group.
-fn execute_group_by(docs: &[Value], group_by: &GroupBy) -> DbResult<Vec<Value>> {
-    // Group documents by the group_by fields
-    let mut groups: HashMap<String, Vec<&Value>> = HashMap::new();
+/// Returns one JSON object per group, in order of first appearance.
+fn execute_group_by(docs: &[Value], group_by: &GroupBy) -> Vec<Value> {
+    let mut positions: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<Vec<&Value>> = Vec::new();
 
     for doc in docs {
         let key = group_by
@@ -315,12 +286,16 @@ fn execute_group_by(docs: &[Value], group_by: &GroupBy) -> DbResult<Vec<Value>> 
             .collect::<Vec<_>>()
             .join("|");
 
-        groups.entry(key).or_default().push(doc);
+        let position = *positions.entry(key).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[position].push(doc);
     }
 
     let mut results = Vec::new();
 
-    for (_key, group_docs) in &groups {
+    for group_docs in &groups {
         let mut row = serde_json::Map::new();
 
         // Add group_by field values from the first doc in the group
@@ -335,24 +310,22 @@ fn execute_group_by(docs: &[Value], group_by: &GroupBy) -> DbResult<Vec<Value>> 
         // Compute aggregations for this group
         let owned_docs: Vec<Value> = group_docs.iter().map(|d| (*d).clone()).collect();
         for agg in &group_by.aggregations {
-            let alias = agg.alias.clone().unwrap_or_else(|| {
-                format!("{}_{}", agg.function, agg.field.as_deref().unwrap_or("*"))
-            });
-            let value = compute_aggregation(&owned_docs, &agg.function, agg.field.as_deref());
+            let alias = agg.alias.clone().unwrap_or_else(|| default_alias(agg));
+            let value = compute_aggregation(&owned_docs, agg.function, agg.field.as_deref());
             row.insert(alias, value);
         }
 
         results.push(Value::Object(row));
     }
 
-    Ok(results)
+    results
 }
 
 /// Compute a single aggregation function over a set of documents.
-fn compute_aggregation(docs: &[Value], function: &str, field: Option<&str>) -> Value {
+fn compute_aggregation(docs: &[Value], function: AggregateFunction, field: Option<&str>) -> Value {
     match function {
-        "count" => Value::Number(serde_json::Number::from(docs.len())),
-        "sum" => {
+        AggregateFunction::Count => Value::Number(serde_json::Number::from(docs.len())),
+        AggregateFunction::Sum => {
             let field = field.unwrap_or("");
             let sum: f64 = docs
                 .iter()
@@ -362,7 +335,7 @@ fn compute_aggregation(docs: &[Value], function: &str, field: Option<&str>) -> V
                 .map(Value::Number)
                 .unwrap_or(Value::Null)
         }
-        "avg" => {
+        AggregateFunction::Avg => {
             let field = field.unwrap_or("");
             let values: Vec<f64> = docs
                 .iter()
@@ -377,7 +350,7 @@ fn compute_aggregation(docs: &[Value], function: &str, field: Option<&str>) -> V
                     .unwrap_or(Value::Null)
             }
         }
-        "min" => {
+        AggregateFunction::Min => {
             let field = field.unwrap_or("");
             docs.iter()
                 .filter_map(|d| d.get(field))
@@ -385,7 +358,7 @@ fn compute_aggregation(docs: &[Value], function: &str, field: Option<&str>) -> V
                 .cloned()
                 .unwrap_or(Value::Null)
         }
-        "max" => {
+        AggregateFunction::Max => {
             let field = field.unwrap_or("");
             docs.iter()
                 .filter_map(|d| d.get(field))
@@ -393,13 +366,12 @@ fn compute_aggregation(docs: &[Value], function: &str, field: Option<&str>) -> V
                 .cloned()
                 .unwrap_or(Value::Null)
         }
-        _ => Value::Null,
     }
 }
 
 /// Sort documents by a field in the specified direction.
 fn sort_documents(docs: &mut [Value], order_by: &OrderBy) {
-    let ascending = order_by.dir.to_lowercase() != "desc";
+    let ascending = order_by.dir == SortDirection::Asc;
 
     docs.sort_by(|a, b| {
         let va = a.get(&order_by.field);

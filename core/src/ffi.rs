@@ -90,8 +90,15 @@ pub unsafe extern "C" fn anvildb_call(
 /// Flush pending writes and release the handle.
 #[no_mangle]
 pub unsafe extern "C" fn anvildb_close(handle: AnvilDbHandle) {
-    if !handle.is_null() {
+    if handle.is_null() {
+        return;
+    }
+    let closed = protocol::guard(|| {
         drop(Box::from_raw(handle));
+        Ok(())
+    });
+    if let Err(e) = closed {
+        log::error!("anvildb_close failed: {}", e);
     }
 }
 

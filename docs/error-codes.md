@@ -17,6 +17,7 @@ A failed command is answered with `{"ok": false, "error": "...", "error_code": n
 | `1600` | Lock | Internal concurrency errors |
 | `1700–1702` | Encryption | Encryption and decryption errors |
 | `1800` | Argument | Invalid argument passed to the engine |
+| `1900` | Internal | A bug in the engine |
 
 ## Error codes in detail
 
@@ -77,6 +78,12 @@ A failed command is answered with `{"ok": false, "error": "...", "error_code": n
 | Code | Error | Message format | Triggered by |
 |------|-------|----------------|--------------|
 | `1800` | `InvalidArgument` | `Invalid argument: {details}` | Malformed request, unknown command or param, malformed key (`open`, `encrypt`, `decrypt`), invalid collection or index names, unknown index type, `configure_buffer` below 1 |
+
+### Internal errors — `1900`
+
+| Code | Error | Message format | Triggered by |
+|------|-------|----------------|--------------|
+| `1900` | `Internal` | `Internal error, close and reopen the database: {details}` | A panic inside the engine, reported instead of killing the host process |
 
 ## Usage example (PHP)
 
