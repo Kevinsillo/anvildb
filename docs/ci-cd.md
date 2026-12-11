@@ -8,7 +8,7 @@ AnvilDB uses GitHub Actions for continuous integration, releases, and wrapper di
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| Tests | `.github/workflows/tests.yml` | Push to `main`, PRs | Run Rust + PHP tests |
+| Tests | `.github/workflows/tests.yml` | Push to `main`, PRs, releases | Run Rust + PHP tests |
 | Release | `.github/workflows/release.yml` | Tag `v*` | Cross-compile and create GitHub Release |
 | Miri | `.github/workflows/miri.yml` | Push to `main`, PRs | Memory safety checks with Miri |
 
@@ -51,7 +51,7 @@ Runs [Miri](https://github.com/rust-lang/miri) (Rust's undefined behavior detect
 Releases are fully automated. To publish a new version:
 
 1. Make sure `main` is stable — all tests passing, changes merged
-2. Update the version in `core/Cargo.toml` if needed
+2. Set the version in `core/Cargo.toml`, run `cargo build` to update `Cargo.lock`, and commit both
 3. Create and push a tag:
    ```bash
    git tag v0.5.0
@@ -60,7 +60,8 @@ Releases are fully automated. To publish a new version:
 
 That's it. The workflow automatically:
 
-1. **Cross-compiles** for all 5 target platforms
+0. **Runs the tests**; nothing is published if they fail
+1. **Cross-compiles** for all 5 target platforms, with the dependency versions of `Cargo.lock`
 2. **Packages** each binary as a `.tar.gz` archive
 3. **Creates a GitHub Release** with auto-generated notes
 4. **Attaches** all archives to the release

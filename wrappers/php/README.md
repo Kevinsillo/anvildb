@@ -84,6 +84,7 @@ $db->close();
 
 - [Examples](docs/examples.md) — practical examples for every feature (queries, joins, aggregations, indexes, schemas, encryption, CSV, buffering)
 - [Behavior and limitations](docs/behavior.md) — what it does and does not do: concurrency, nulls, indexes, drivers, storage
+- [Upgrading](docs/upgrading.md) — what changes between versions
 - [API Reference](docs/api-reference.md) — full API for AnvilDb, Collection, QueryBuilder, Exceptions
 - [AnvilDB Core](https://github.com/kevinsillo/anvildb) — main repository with architecture docs and contributing guide
 

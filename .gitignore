@@ -4,8 +4,9 @@
 # PHP dependencies
 /wrappers/php/vendor/
 
-# Lock files (keep composer.lock)
+# Lock files (keep the ones that pin what is built and tested)
 *.lock
+!Cargo.lock
 !wrappers/php/composer.lock
 
 # Environment
