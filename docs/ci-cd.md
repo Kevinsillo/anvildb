@@ -17,7 +17,7 @@ AnvilDB uses GitHub Actions for continuous integration, releases, and wrapper di
 Every push to `main` and every pull request triggers:
 
 1. **Rust tests** — `cargo test` on `ubuntu-latest`
-2. **PHP tests** — PHPUnit on PHP 8.1, 8.2, 8.3, and 8.4
+2. **PHP tests** — PHPUnit on PHP 8.1, 8.2, 8.3, and 8.4, with both drivers
 
 PHP tests depend on Rust tests passing first. The native library is built automatically during CI.
 
@@ -40,7 +40,7 @@ PHP tests (4 PHP versions in parallel)
 2. Install Rust toolchain and build the native library (`cargo build`)
 3. Setup PHP with FFI extension enabled
 4. Install Composer dependencies from `wrappers/php/`
-5. Run PHPUnit from `wrappers/php/`
+5. Run PHPUnit from `wrappers/php/`, then again with `ANVILDB_DRIVER=process`
 
 ## Memory Safety (`miri.yml`)
 
@@ -81,7 +81,7 @@ Each release archive contains two artifacts: the FFI library and the `anvildb-se
 ### Cross-compilation notes
 
 - **aarch64-linux** uses `gcc-aarch64-linux-gnu` as a cross-linker
-- **macOS** targets run on native runners (x86 on macos-13, ARM on macos-14)
+- **macOS** targets run on native runners (x86 on macos-15, ARM on macos-14)
 - **Windows** builds use MSVC toolchain
 
 ## Versioning

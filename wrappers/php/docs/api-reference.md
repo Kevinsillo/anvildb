@@ -63,7 +63,7 @@ Returns an array of collection names.
 
 ### `encrypt(string $key): void`
 
-Encrypts an unencrypted database. Rewrites all collection and index files with AES-256-GCM. `$key` is a 64-character hex string (32 bytes).
+Encrypts an unencrypted database. Rewrites all collection files with AES-256-GCM. `$key` is a 64-character hex string (32 bytes).
 
 ### `decrypt(string $key): void`
 
@@ -148,6 +148,10 @@ Starts a query chain with a filter condition.
 ### `orderBy(string $field, string $direction = 'asc'): QueryBuilder`
 
 Starts a query chain with sorting.
+
+### `getName(): string`
+
+Returns the collection name.
 
 ### `all(): array`
 
@@ -293,7 +297,11 @@ Base exception for all database errors (validation failures, missing documents, 
 
 ### `AnvilDb\Exception\FFIException`
 
-Thrown when the FFI bridge fails to load (missing `.so`, FFI disabled, unsupported platform).
+Thrown when the FFI bridge fails to load (missing `.so`, FFI disabled, unsupported platform) or the database cannot be opened with it.
+
+### `AnvilDb\Exception\ProcessException`
+
+Thrown when `anvildb-server` cannot be started or stops responding.
 
 ## Error codes
 

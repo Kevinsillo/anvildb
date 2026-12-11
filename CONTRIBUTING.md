@@ -89,18 +89,12 @@ Changes typically touch both Rust and PHP sides:
 
 | What you're changing | Rust files | PHP files |
 |---|---|---|
-| New FFI function | `core/src/ffi.rs` + business logic module | `wrappers/php/src/FFI/anvildb.h` + wrapper class |
-| New query operator | `core/src/query/engine.rs` | `wrappers/php/src/Query/QueryBuilder.php` |
+| New operation | `core/src/engine.rs` + `core/src/protocol.rs` | `wrappers/php/src/` wrapper class |
+| New query operator | `core/src/query/` | `wrappers/php/src/Query/QueryBuilder.php` |
 | New index type | `core/src/index/` | `wrappers/php/src/Collection/Collection.php` |
 | Bug fix | Depends on the bug | Depends on the bug |
 
-When adding a new FFI function:
-
-1. Add the function signature to `wrappers/php/src/FFI/anvildb.h`
-2. Implement the `extern "C"` function in `core/src/ffi.rs`
-3. Add the business logic in the appropriate Rust module
-4. Expose via the PHP wrapper classes
-5. Add tests in both Rust (`core/tests/`) and PHP (`wrappers/php/tests/`)
+To add an operation, follow [Adding an operation](docs/development.md#adding-an-operation).
 
 ## Creating New Wrappers
 
@@ -120,4 +114,4 @@ Be respectful. We are all here to build something useful. Harassment, discrimina
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the [MIT License](LICENSE).
+By contributing, you agree that your contributions will be licensed under the [MIT License](LICENCE).

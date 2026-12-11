@@ -31,27 +31,27 @@ A failed command is answered with `{"ok": false, "error": "...", "error_code": n
 
 | Code | Error | Message format | Triggered by |
 |------|-------|----------------|--------------|
-| `1100` | `Json` | `JSON error: {details}` | `insert`, `bulk_insert`, `update`, `query`, `count`, `set_schema` |
+| `1100` | `Json` | `JSON error: {details}` | `bulk_insert` (`documents` is not an array); a corrupt collection or definition file |
 
 ### Collection errors — `1200–1201`
 
 | Code | Error | Message format | Triggered by |
 |------|-------|----------------|--------------|
-| `1200` | `CollectionNotFound` | `Collection not found: {name}` | `insert`, `bulk_insert`, `find_by_id`, `update`, `delete`, `query`, `count`, `create_index`, `drop_index`, `set_schema`, `flush_collection` |
+| `1200` | `CollectionNotFound` | `Collection not found: {name}` | Every command on a collection except `create_collection` |
 | `1201` | `CollectionAlreadyExists` | `Collection already exists: {name}` | `create_collection` |
 
 ### Document errors — `1300–1301`
 
 | Code | Error | Message format | Triggered by |
 |------|-------|----------------|--------------|
-| `1300` | `DocumentNotFound` | `Document not found: {id}` | `find_by_id`, `update`, `delete` |
-| `1301` | `DuplicateKey` | `Duplicate key on field '{field}': {value}` | `insert`, `bulk_insert`, `update` (when a unique index exists) |
+| `1300` | `DocumentNotFound` | `Document not found: {id}` | `update`, `patch`, `delete` (`find_by_id` answers `null` instead) |
+| `1301` | `DuplicateKey` | `Duplicate key on field '{field}': {value}` | `insert`, `bulk_insert`, `update`, `patch`, `upsert`, `update_where`, `create_index` (on data with duplicates) |
 
 ### Validation errors — `1400`
 
 | Code | Error | Message format | Triggered by |
 |------|-------|----------------|--------------|
-| `1400` | `ValidationError` | `Validation error: {details}` | `insert`, `bulk_insert`, `update` (when a schema is set), `set_schema` |
+| `1400` | `ValidationError` | `Validation error: {details}` | `insert`, `bulk_insert`, `update`, `patch`, `upsert`, `update_where` (document is not an object or breaks the schema), `set_schema` |
 
 ### Query errors — `1500`
 
@@ -69,9 +69,9 @@ A failed command is answered with `{"ok": false, "error": "...", "error_code": n
 
 | Code | Error | Message format | Triggered by |
 |------|-------|----------------|--------------|
-| `1700` | `EncryptionRequired` | `Database is encrypted — encryption key required` | `open` |
+| `1700` | `EncryptionRequired` | `Database is encrypted — encryption key required` | `open`, and writes after another process encrypted the database |
 | `1701` | `EncryptionError` | `Encryption error: {details}` | `encrypt` (e.g. already encrypted) |
-| `1702` | `DecryptionFailed` | `Decryption failed: {details}` | `open` (wrong key), `decrypt` |
+| `1702` | `DecryptionFailed` | `Decryption failed: {details}` | `open` (wrong key), `decrypt` (not the current key), writes after another process changed the key |
 
 ### Argument errors — `1800`
 

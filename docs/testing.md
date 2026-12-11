@@ -54,10 +54,16 @@ composer install   # first time only
 ./vendor/bin/phpunit
 ```
 
-The suite includes multi-process tests (`tests/Stress/ConcurrencyTest.php`). Run it with each driver using `ANVILDB_DRIVER=ffi` and `ANVILDB_DRIVER=process`.
+The suite includes multi-process tests (`tests/Stress/ConcurrencyTest.php`). Run it with each driver using `ANVILDB_DRIVER=ffi` and `ANVILDB_DRIVER=process`. Load and recovery tests are slower and run apart:
+
+```bash
+./vendor/bin/phpunit --group stress
+```
 
 Tests cover:
-- Full CRUD flow through FFI
+- Full CRUD flow through the selected driver
+- Patch, upsert and unique keys
+- CSV import and export
 - Query builder (where, orderBy, limit, offset, combined)
 - Bulk insert
 - Collection management (list, drop)
@@ -66,19 +72,29 @@ Tests cover:
 - Schema validation (accept/reject)
 - Connection lifecycle
 
+### Miri
+
+Checks the unit tests for undefined behavior; CI runs it on every pull request.
+
+```bash
+MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test --lib
+```
+
 ## Writing New Tests
 
 ### Rust
 
-Add test functions to `core/tests/integration_test.rs` or create new test files in `core/tests/`.
+Add unit tests to the `mod tests` of the file you change. Tests of the public engine API go in `core/tests/integration_test.rs`.
 
 ```rust
 #[test]
 fn test_my_feature() {
-    let dir = tempdir().unwrap();
-    let engine = Engine::open(dir.path().to_str().unwrap(), None).unwrap();
+    let path = temp_dir("my_feature");
+    let engine = Engine::open(&path, None).unwrap();
 
     // test logic...
+
+    cleanup(&path);
 }
 ```
 

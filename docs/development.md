@@ -5,7 +5,7 @@
 ## Prerequisites
 
 - PHP >= 8.1 with FFI extension
-- Rust toolchain (stable) — install from https://rustup.rs
+- Rust toolchain, 1.89 or later — install from https://rustup.rs
 - Composer
 
 ## Setup
@@ -21,9 +21,9 @@ cd wrappers/php && composer install
 
 | Directory | Language | Purpose |
 |-----------|----------|---------|
-| `core/src/` | Rust | Core engine — storage, indexing, queries, cache, validation |
+| `core/src/` | Rust | Core engine — protocol, storage, indexing, queries, cache, validation |
 | `core/tests/` | Rust | Rust integration tests |
-| `wrappers/php/src/` | PHP | FFI wrapper — fluent API for PHP consumers |
+| `wrappers/php/src/` | PHP | Wrapper — fluent API over the FFI or process driver |
 | `wrappers/php/tests/` | PHP | PHPUnit integration tests |
 | `benchmarks/` | PHP | Benchmark scripts |
 | `docs/` | — | Documentation |
@@ -47,7 +47,9 @@ Output: `target/debug/libanvildb.so`
 cargo build --release
 ```
 
-Output: `target/release/libanvildb.so` (optimized with LTO, stripped)
+Output: `target/release/libanvildb.so` (optimized with LTO, stripped) and `target/release/anvildb-server`
+
+The PHP wrapper looks in `target/release/` before `target/debug/`: remove or rebuild an old release build, or it will be used instead of your debug one.
 
 ### Debug Logs
 
@@ -73,13 +75,15 @@ Set the `ANVILDB_LIB_PATH` environment variable to override auto-detection:
 export ANVILDB_LIB_PATH=/path/to/libanvildb.so
 ```
 
-## Adding New FFI Functions
+## Adding an operation
 
-1. Add the function signature to `wrappers/php/src/FFI/anvildb.h`
-2. Implement the `extern "C"` function in `core/src/ffi.rs`
-3. Add the business logic in the appropriate Rust module
-4. Expose via the PHP wrapper classes
-5. Add tests in both Rust and PHP
+The C API and `anvildb-server` only carry [protocol](protocol.md) messages, so neither changes:
+
+1. Add the logic to `core/src/engine.rs`
+2. Add the command and its params to `core/src/protocol.rs`
+3. Expose it in the PHP wrapper with `$this->driver->call(...)`
+4. Document it in [protocol.md](protocol.md)
+5. Add tests in Rust and PHP
 
 ## Next
 

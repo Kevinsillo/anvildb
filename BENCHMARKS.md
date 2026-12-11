@@ -10,6 +10,44 @@ php benchmarks/benchmark.php 10000
 
 ---
 
+## v0.8.0 — Multi-process integrity, single JSON protocol
+
+> 2026-12-11 | PHP 8.4.28 | Rust stable | Linux x86_64 | 10,000 records | FFI driver | median of 5 runs
+
+**CRUD**
+
+| Operation | Time | Throughput |
+|---|---:|---|
+| Bulk insert (10x1000) | 132ms | ~76k docs/s |
+| Read all (10k docs) | 14ms | ~714k docs/s |
+
+**Queries**
+
+| Operation | Time | Results |
+|---|---:|---|
+| Filter (`=` admin) | 4.0ms | 2,500 |
+| Filter + sort + limit(100) | 2.7ms | 100 |
+| whereBetween(age, 30, 50) | 3.3ms | 2,625 |
+| whereIn(role, 2 values) | 6.4ms | 5,000 |
+| Count with filter | 0.2ms | 6,666 |
+
+**Aggregations**
+
+| Operation | Time |
+|---|---:|
+| sum + avg + min + max | 3.0ms |
+| group_by(role) + count + avg | 5.3ms |
+
+Includes compression and atomic writes; no encryption, schema or `fsync`. The machine and PHP version differ from earlier entries, so do not read the difference as a speed-up of the engine.
+
+### Changes
+
+- Every write is on disk when the call returns; buffering is opt-in. A single insert into 10,000 documents takes about 18ms
+- The C API and `anvildb-server` share one JSON protocol
+- Queries never used indexes, so the range index figures of earlier entries only measured a scan
+
+---
+
 ## v0.4.0 — New operators, aggregations, range indexes, CSV
 
 > 2026-03-16 | PHP 8.4.18 | Rust stable | Linux x86_64 | 10,000 records

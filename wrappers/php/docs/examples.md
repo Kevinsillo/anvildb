@@ -12,9 +12,11 @@ Practical examples for every feature of the AnvilDB PHP wrapper.
 use AnvilDb\AnvilDb;
 
 $db = new AnvilDb(__DIR__ . '/data');
-$db->createCollection('users');
+$db->createCollection('users', ifNotExists: true);
 $users = $db->collection('users');
 ```
+
+Keep `$db` while you use its collections: they stop working once it is gone.
 
 ## CRUD
 
@@ -163,7 +165,8 @@ $results = $orders
     ->orderBy('total', 'desc')
     ->get();
 
-// Each result has: id, user_id, total, product, user_id, user_name, user_role, user_age
+// Each result has: id, user_id, total, product, user_name, user_role, user_age
+// (the user's `id`, prefixed, is `user_id` too)
 ```
 
 ### Left join
@@ -296,6 +299,13 @@ $db->flush();
 $db->shutdown();
 ```
 
+## Durability
+
+```php
+// Also survive power failures: writes wait for the disk, and are slower
+$db->configureDurability();
+```
+
 ## Encryption
 
 ```php
@@ -322,8 +332,10 @@ echo "Exported $count documents";
 // Export specific fields only
 $users->exportCsv('/tmp/users_partial.csv', ['name', 'email']);
 
-// Import from CSV (first row = headers, batched in groups of 1000)
-$count = $users->importCsv('/tmp/users.csv');
+// Import from CSV (first row = headers, batched in groups of 1000).
+// Into another collection: the file keeps the ids
+$db->createCollection('users_copy');
+$count = $db->collection('users_copy')->importCsv('/tmp/users.csv');
 echo "Imported $count documents";
 ```
 

@@ -41,7 +41,7 @@ In FFI mode, strings returned by the engine must be freed with `anvildb_free_str
 
 ## Lazy Loading
 
-Collections are discovered on `open()` but not loaded from disk. Each collection starts as `LazyCollection::Unloaded` and transitions to `LazyCollection::Loaded` on first access via `ensure_loaded()`. This uses a double-check locking pattern: read lock to check, write lock to load.
+Collections are discovered on `open()` but not loaded from disk. Each one starts as `LazyCollection::Unloaded` and becomes `LazyCollection::Loaded` on first use, in `Store::refresh` (`core/src/store.rs`), which also reloads it when its files changed.
 
 ## Concurrency
 
@@ -58,7 +58,9 @@ Collections are stored as compressed binary files in `data/collections/{name}.an
 - **Write**: NDJSON bytes → deflate compress → (optional) AES-256-GCM encrypt → disk
 - **Read**: disk → (optional) decrypt → decompress → parse NDJSON → `Vec<Value>`
 
-All writes are full rewrites via atomic temp file + rename. A `metadata.json` in the DB root tracks the format version and encryption state.
+All writes are full rewrites via atomic temp file + rename. A `metadata.json` in the DB root tracks the format version, the encryption state and a value to recognize a wrong key.
+
+Writes are handed to the operating system; with `configure_durability` they also wait for the device (`fsync`). Metadata and encryption changes always do.
 
 ## Write Buffer
 

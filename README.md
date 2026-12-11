@@ -36,6 +36,7 @@ The goal was to have something fast for scaffolding projects and prototyping ide
 - **CSV export/import** for data portability
 - **LRU cache** with automatic invalidation on writes
 - **Atomic writes** via temp file + rename to prevent corruption
+- **Durability on demand** — optional `fsync` to survive power failures
 - **Schema validation** to enforce document structure
 - **Bulk operations** for efficient batch inserts
 - **Cross-platform** precompiled binaries (Linux, macOS, Windows / x86_64, aarch64)
@@ -66,17 +67,17 @@ graph TD
 
 ## Performance
 
-10,000 records | PHP 8.4 | Linux x86_64
+10,000 records | PHP 8.4 | Linux x86_64 | FFI driver
 
 | Operation | Time | Throughput |
 |---|---:|---|
-| Bulk insert (10x1000) | 204ms | ~49k docs/s |
-| Read all (10k docs) | 22ms | ~454k docs/s |
-| Filter query | 4.6ms | — |
-| Filter + sort + limit | 3.7ms | — |
+| Bulk insert (10x1000) | 132ms | ~76k docs/s |
+| Read all (10k docs) | 14ms | ~714k docs/s |
+| Filter query | 4.0ms | — |
+| Filter + sort + limit | 2.7ms | — |
 | Count with filter | 0.2ms | — |
 
-With compression, encryption, atomic writes, and schema validation active.
+Compression and atomic writes are always on; these runs use no encryption, schema or `fsync`. Single writes rewrite the collection file, so they cost about 18ms with 10k documents: prefer bulk operations.
 
 Full benchmark history: [BENCHMARKS.md](BENCHMARKS.md)
 
@@ -85,10 +86,10 @@ Full benchmark history: [BENCHMARKS.md](BENCHMARKS.md)
 ```
 anvildb/
 ├── core/                # Rust core engine
-│   ├── src/             #   Engine, FFI, storage, query, indexing
+│   ├── src/             #   Engine, protocol, C API, storage, query, indexing
 │   └── tests/           #   Rust integration tests
-├── wrappers/php/        # PHP FFI wrapper
-│   ├── src/             #   AnvilDb, Collection, Query, FFI, Exception
+├── wrappers/php/        # PHP wrapper (FFI or process driver)
+│   ├── src/             #   AnvilDb, Collection, Query, Driver, FFI, Exception
 │   ├── tests/           #   PHPUnit tests
 │   └── docs/            #   PHP-specific documentation
 ├── docs/                # Core documentation
@@ -98,7 +99,7 @@ anvildb/
 
 ## Documentation
 
-Full documentation at [docs/index.md](docs/index.md) — development, architecture, C API reference, error codes, testing, CI/CD, wrapper development.
+Full documentation at [docs/index.md](docs/index.md) — development, architecture, protocol, C API, error codes, testing, CI/CD, wrapper development.
 
 ## Contributing
 

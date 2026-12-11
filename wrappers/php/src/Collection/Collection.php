@@ -505,26 +505,21 @@ class Collection
     }
 
     /**
-     * Create an index on a field to speed up queries that filter on it.
+     * Create an index on a field.
      *
-     * Indexes are persisted to disk and survive database restarts.
+     * Only `unique` has an effect today: it rejects duplicates, ignoring documents
+     * where the field is `null` or absent. Queries do not use indexes yet.
      *
-     * @param string $field Field name to index (must exist in documents)
-     * @param string $type  Index type. Supported values:
-     *                      - `'hash'`   — O(1) lookups for equality queries (`=`, `!=`, `in`, `not_in`). Default.
-     *                      - `'unique'` — Same as hash but enforces unique values per document.
-     *                      - `'range'`  — B-tree index for range queries (`>`, `<`, `>=`, `<=`, `between`).
+     * @param string|array<string> $field Field name, or several for a composite unique index
+     * @param string               $type  `'hash'` (default), `'unique'` or `'range'`
      *
      * @return void
      *
      * @throws AnvilDbException If index creation fails (e.g. duplicate values on unique index)
      *
      * ```php
-     * // Hash index for fast equality lookups
-     * $collection->createIndex('email', 'unique');
-     *
-     * // Range index for sorting and range queries
-     * $collection->createIndex('age', 'range');
+     * $users->createIndex('email', 'unique');
+     * $mails->createIndex(['account', 'uid'], 'unique');
      * ```
      *
      * @see dropIndex() To remove an existing index
