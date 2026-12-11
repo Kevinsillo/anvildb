@@ -13,9 +13,13 @@ jobs:
     name: Tests
     uses: ./.github/workflows/tests.yml
 
+  miri:
+    name: Miri
+    uses: ./.github/workflows/miri.yml
+
   build:
     name: Build ${{ matrix.target }}
-    needs: tests
+    needs: [tests, miri]
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:

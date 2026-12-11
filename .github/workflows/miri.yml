@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Run by the release workflow before building
+  workflow_call:
 
 jobs:
   miri:
