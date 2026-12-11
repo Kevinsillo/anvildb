@@ -12,7 +12,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::error::DbResult;
-use crate::storage::file_storage;
+use crate::storage::file_storage::{self, Durability};
 use crate::storage::metadata::DbMetadata;
 
 const MARKER_FILE: &str = "rekey.json";
@@ -42,7 +42,7 @@ pub fn stage(data_path: &str, name: &str, contents: &[u8]) -> DbResult<()> {
     let mut path = file_storage::collection_path(data_path, name).into_os_string();
     path.push(".");
     path.push(STAGED_EXTENSION);
-    file_storage::write_atomic(Path::new(&path), contents)
+    file_storage::write_atomic(Path::new(&path), contents, Durability::Disk)
 }
 
 /// Remove leftovers, which a later commit would otherwise apply.
@@ -55,7 +55,8 @@ pub fn discard_staged(data_path: &str) -> DbResult<()> {
 
 /// Decide that the staged files replace the current ones.
 pub fn commit(data_path: &str, metadata: &DbMetadata) -> DbResult<()> {
-    file_storage::write_atomic(&marker_path(data_path), &serde_json::to_vec(metadata)?)
+    let marker = serde_json::to_vec(metadata)?;
+    file_storage::write_atomic(&marker_path(data_path), &marker, Durability::Disk)
 }
 
 pub fn is_pending(data_path: &str) -> bool {
@@ -74,6 +75,8 @@ pub fn complete(data_path: &str) -> DbResult<()> {
     for staged in staged_files(data_path)? {
         fs::rename(&staged, staged.with_extension(""))?;
     }
+    // The renames must be on disk before the marker that would redo them goes
+    file_storage::sync_dir(&Path::new(data_path).join("collections"))?;
     // Index snapshots are never read back, but would keep the old encryption
     for snapshot in files_in(data_path, "indexes")? {
         fs::remove_file(snapshot)?;

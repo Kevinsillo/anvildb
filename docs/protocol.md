@@ -34,7 +34,7 @@ Params ending in `?` are optional.
 | Command | Params | `data` |
 |---------|--------|--------|
 | `version` | — | `{"protocol": 1}` |
-| `create_collection` | `name` | `null` |
+| `create_collection` | `name`, `if_not_exists?` | `null` |
 | `drop_collection` | `name` | `null` |
 | `list_collections` | — | `["users", ...]` |
 | `insert` | `collection`, `document` | the stored document, with `id` |
@@ -54,13 +54,15 @@ Params ending in `?` are optional.
 | `flush` | — | `null` |
 | `flush_collection` | `collection` | `null` |
 | `configure_buffer` | `max_docs`, `flush_interval_secs` (both >= 1) | `null` |
+| `configure_durability` | `fsync` (bool) | `null` |
 | `clear_cache` | — | `null` |
 | `encrypt` | `encryption_key` | `null` |
 | `decrypt` | `encryption_key` | `null` |
 
 - `patch` and `upsert` never change an existing `id`. With `only_empty`, only missing or `null` fields are set.
 - `upsert` needs at least one field in `match` and fails if several documents match.
-- A `unique` index may span several fields: `"field": "account,uid"`.
+- A `unique` index may span several fields: `"field": "account,uid"`. Documents with a `null` or missing indexed field are not constrained.
+- With `configure_durability` `fsync`, later writes of this handle return once the data is on the device.
 - `update_where` and `delete_where` need at least one filter.
 
 ## Filters

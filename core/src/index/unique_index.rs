@@ -8,8 +8,9 @@ use serde_json::Value;
 use crate::error::{DbError, DbResult};
 use crate::index::hash_index::value_to_index_key;
 use crate::storage::codec;
+use crate::storage::file_storage::{self, Durability};
 
-/// JSON keeps types apart: `1`, `"1"`, `null` and `"null"` are different keys.
+/// JSON keeps types apart: `1` and `"1"` are different keys.
 fn encode_key(values: &[&Value]) -> String {
     values
         .iter()
@@ -40,10 +41,13 @@ impl UniqueIndex {
         self.field.split(',')
     }
 
-    /// Key of a document, or `None` if it lacks any of the indexed fields
-    /// (such documents are not constrained). `null` is a value like any other.
+    /// Key of a document, or `None` if any of the indexed fields is missing or
+    /// `null`: as in SQL, such documents are not constrained.
     fn key_of(&self, doc: &Value) -> Option<String> {
-        let values: Option<Vec<&Value>> = self.fields().map(|f| doc.get(f)).collect();
+        let values: Option<Vec<&Value>> = self
+            .fields()
+            .map(|f| doc.get(f).filter(|value| !value.is_null()))
+            .collect();
         values.map(|values| encode_key(&values))
     }
 
@@ -86,11 +90,12 @@ impl UniqueIndex {
 
     /// Persist the index to disk (compressed, optionally encrypted).
     pub fn save(&self, data_path: &str, collection: &str, key: Option<&[u8; 32]>) -> DbResult<()> {
-        crate::storage::file_storage::ensure_indexes_dir(data_path)?;
+        file_storage::ensure_indexes_dir(data_path)?;
         let path = index_path(data_path, collection, &self.field);
         let json = serde_json::to_string(self)?;
         let encoded = codec::encode_raw(json.as_bytes(), key)?;
-        crate::storage::file_storage::write_atomic(&path, &encoded)?;
+        // Snapshots are never read back, so they need not survive a power failure
+        file_storage::write_atomic(&path, &encoded, Durability::Os)?;
         Ok(())
     }
 
@@ -142,12 +147,20 @@ mod tests {
 
     #[test]
     fn values_of_different_types_do_not_collide() {
-        let idx = index_over("r", &[json!({"r": 1}), json!({"r": null})]);
+        let idx = index_over("r", &[json!({"r": 1}), json!({"r": "null"})]);
 
         assert!(idx.check(&json!({"r": "1"}), None).is_ok());
-        assert!(idx.check(&json!({"r": "null"}), None).is_ok());
         assert!(idx.check(&json!({"r": 1}), None).is_err());
-        assert!(idx.check(&json!({"r": null}), None).is_err());
+        assert!(idx.check(&json!({"r": "null"}), None).is_err());
+    }
+
+    #[test]
+    fn nulls_do_not_collide() {
+        let idx = index_over("r", &[json!({"r": null}), json!({"r": null})]);
+        assert!(idx.check(&json!({"r": null}), None).is_ok());
+
+        let idx = index_over("a,b", &[json!({"a": "x", "b": null}), json!({"a": "x", "b": null})]);
+        assert!(idx.entries.is_empty());
     }
 
     #[test]

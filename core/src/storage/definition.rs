@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DbResult;
-use crate::storage::file_storage;
+use crate::storage::file_storage::{self, Durability};
 use crate::validation::schema::Schema;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -57,9 +57,14 @@ pub fn parse(raw: &[u8]) -> DbResult<CollectionDefinition> {
 }
 
 /// Persist a definition and return the bytes written.
-pub fn write(data_path: &str, name: &str, definition: &CollectionDefinition) -> DbResult<Vec<u8>> {
+pub fn write(
+    data_path: &str,
+    name: &str,
+    definition: &CollectionDefinition,
+    durability: Durability,
+) -> DbResult<Vec<u8>> {
     let raw = serde_json::to_vec(definition)?;
-    file_storage::write_atomic(&definition_path(data_path, name), &raw)?;
+    file_storage::write_atomic(&definition_path(data_path, name), &raw, durability)?;
     Ok(raw)
 }
 
@@ -88,7 +93,7 @@ mod tests {
             }],
         };
 
-        write(dir.path(), "c", &definition).unwrap();
+        write(dir.path(), "c", &definition, Durability::Disk).unwrap();
         let loaded = parse(&read_raw(dir.path(), "c").unwrap()).unwrap();
 
         assert_eq!(loaded.indexes, definition.indexes);

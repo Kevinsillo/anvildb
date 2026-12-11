@@ -4,6 +4,7 @@ use crate::index::hash_index::HashIndex;
 use crate::index::range_index::RangeIndex;
 use crate::index::unique_index::UniqueIndex;
 use crate::storage::{codec, definition, file_storage};
+use crate::storage::file_storage::Durability;
 
 /// Names become file names, so they must not escape the data directory.
 pub fn validate_name(name: &str) -> DbResult<()> {
@@ -23,7 +24,12 @@ pub fn load_collection(name: &str, stamp: Stamp, key: Option<&[u8; 32]>) -> DbRe
 }
 
 /// Create a new empty collection on disk.
-pub fn create_collection(data_path: &str, name: &str, key: Option<&[u8; 32]>) -> DbResult<Collection> {
+pub fn create_collection(
+    data_path: &str,
+    name: &str,
+    key: Option<&[u8; 32]>,
+    durability: Durability,
+) -> DbResult<Collection> {
     validate_name(name)?;
     file_storage::ensure_collections_dir(data_path)?;
     let path = file_storage::collection_path(data_path, name);
@@ -34,7 +40,7 @@ pub fn create_collection(data_path: &str, name: &str, key: Option<&[u8; 32]>) ->
 
     let mut col = Collection::new(name);
     col.stamp.data = codec::encode_docs(&col.documents, key)?;
-    file_storage::write_atomic(&path, &col.stamp.data)?;
+    file_storage::write_atomic(&path, &col.stamp.data, durability)?;
     Ok(col)
 }
 

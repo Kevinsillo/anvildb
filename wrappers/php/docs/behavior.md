@@ -25,7 +25,7 @@ What AnvilDB does and does not do.
 
 | Case | Behavior |
 |------|----------|
-| `createCollection()` on an existing collection | Throws (`COLLECTION_ALREADY_EXISTS`). To create if missing, check `listCollections()` or catch that code |
+| `createCollection()` on an existing collection | Throws (`COLLECTION_ALREADY_EXISTS`), unless called with `ifNotExists: true` |
 | `collection('x')` for a missing collection | Returns a handle; the first operation on it throws (`COLLECTION_NOT_FOUND`) |
 | Collection names | Cannot be empty, start with `.` or contain `/` or `\` |
 | `find()` of a missing id | Returns `null` |
@@ -49,7 +49,7 @@ What AnvilDB does and does not do.
 
 - Schema and index declarations are saved with the collection and apply to every process.
 - A schema validates later writes, not documents already stored.
-- A unique index treats `null` as a value: two documents with `f => null` collide. Documents **without** the field are not constrained.
+- A unique index does not constrain documents where the field is `null` or absent, as in SQL. In a composite index, one such field is enough.
 - Values of different types do not collide (`1` and `"1"` are different keys).
 - A unique index can span several fields: `createIndex(['account', 'mailbox', 'uid'], 'unique')`. Field names cannot contain commas.
 - `createIndex(..., 'unique')` on data that already has duplicates throws and creates nothing.
@@ -60,7 +60,8 @@ What AnvilDB does and does not do.
 - Writes are serialized with an exclusive lock on `<dataPath>/.lock`; a writer waits until it is free.
 - Reads take no lock and see the latest data written to disk.
 - `patch()`, `upsert()`, `bulkInsert()` and `where(...)->update()` are atomic. A `find()` followed by `update()` is not: another process can write in between, so prefer `patch()`.
-- By default every write is on disk (handed to the operating system) when the call returns. There is no `fsync`, so a power failure can lose recent writes.
+- By default every write is handed to the operating system before the call returns: it survives a crash of PHP, but a power failure can lose or empty recently written files.
+- `$db->configureDurability()` makes later writes wait for the device (`fsync`), so they survive a power failure too. It costs under a millisecond per write on an SSD with ext4; slower disks cost more. On Windows the file is synced but not its directory.
 - Files are replaced atomically: a process killed mid-write leaves the previous version.
 - With `configureBuffer($maxDocs > 1)`, writes are kept in memory until flushed. The lock is held meanwhile, and a killed process loses them. `close()`, `shutdown()` and normal script end flush.
 - `encrypt()` and `decrypt()` are all or nothing: if the process dies midway, the next open finishes or discards the change.
@@ -79,6 +80,7 @@ What AnvilDB does and does not do.
 - Binaries included: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `aarch64-darwin`, `x86_64-windows`.
 - `anvildb-server` needs the execute bit. If your deployment drops it, run `chmod +x lib/*/anvildb-server`.
 - Every user that writes to a database needs write permission on its directory and subdirectories.
+- A wrong encryption key fails on open. Databases encrypted before 0.8 and holding no collections cannot tell.
 
 ## CSV
 
@@ -105,4 +107,4 @@ python3 -c "import zlib,sys; print(zlib.decompress(open(sys.argv[1],'rb').read()
 
 **Backups.** Copying a database in use is safe per file, since files are replaced atomically, but different collections may be captured at different moments. Stop writers for a consistent copy, and flush first if buffering.
 
-**Versions.** While in 0.x, minor versions may contain breaking changes. Older `.json` and `.ndjson` collections are converted on open. Databases from 0.7 and earlier did not save schemas or indexes: declare them again once.
+**Versions.** While in 0.x, minor versions may contain breaking changes: see [Upgrading](upgrading.md). Older `.json` and `.ndjson` collections are converted on open.

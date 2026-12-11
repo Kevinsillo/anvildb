@@ -45,9 +45,13 @@ $db->configureBuffer(200, 10); // flush every 200 docs or 10 seconds
 
 Returns a `Collection` instance for the given name. The collection must exist before operating on it.
 
-### `createCollection(string $name): void`
+### `createCollection(string $name, bool $ifNotExists = false): void`
 
-Creates a new collection. Throws `AnvilDbException` on failure.
+Creates a new collection. Throws `AnvilDbException` on failure, also if it already exists unless `$ifNotExists` is `true`.
+
+### `configureDurability(bool $fsync = true): void`
+
+With `$fsync`, later writes wait until the data is on the device. See [durability](behavior.md#concurrency-and-durability).
 
 ### `dropCollection(string $name): void`
 

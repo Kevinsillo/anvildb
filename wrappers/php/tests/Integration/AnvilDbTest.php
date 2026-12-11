@@ -566,6 +566,16 @@ class AnvilDbTest extends TestCase
         $this->db->collection('ops')->where('n', '=>', 1)->get();
     }
 
+    public function testCreateCollectionIfNotExists(): void
+    {
+        $this->db->configureDurability();
+        $this->db->createCollection('twice', ifNotExists: true);
+        $this->db->collection('twice')->insert(['n' => 1]);
+        $this->db->createCollection('twice', ifNotExists: true);
+
+        $this->assertSame(1, $this->db->collection('twice')->count());
+    }
+
     private function freshDir(): string
     {
         $dir = sys_get_temp_dir() . '/anvildb_it_' . bin2hex(random_bytes(6));

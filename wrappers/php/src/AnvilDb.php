@@ -148,6 +148,24 @@ class AnvilDb
     }
 
     /**
+     * Choose whether writes wait until the data is on the device.
+     *
+     * By default a write returns once the operating system has the data, which
+     * survives a crash of the process but not a power failure. With `$fsync`,
+     * writes also survive that, and are slower. Applies to later writes of this
+     * instance.
+     *
+     * @param bool $fsync Whether to wait for the device
+     *
+     * @throws AnvilDbException If the database is closed
+     */
+    public function configureDurability(bool $fsync = true): void
+    {
+        $this->ensureOpen();
+        $this->driver->call('configure_durability', ['fsync' => $fsync]);
+    }
+
+    /**
      * Get a collection handle for querying and manipulating documents.
      *
      * The collection must exist before operating on it: operations on a missing
@@ -175,7 +193,8 @@ class AnvilDb
      *
      * Required before inserting into a new collection.
      *
-     * @param string $name Collection name
+     * @param string $name        Collection name
+     * @param bool   $ifNotExists Do nothing, instead of throwing, if it already exists
      *
      * @return void
      *
@@ -184,10 +203,10 @@ class AnvilDb
      * @see dropCollection() To remove a collection
      * @see collection()     To get a handle without creating explicitly
      */
-    public function createCollection(string $name): void
+    public function createCollection(string $name, bool $ifNotExists = false): void
     {
         $this->ensureOpen();
-        $this->driver->call('create_collection', ['name' => $name]);
+        $this->driver->call('create_collection', ['name' => $name, 'if_not_exists' => $ifNotExists]);
     }
 
     /**

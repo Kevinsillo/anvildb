@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use crate::buffer::WriteBuffer;
@@ -19,6 +20,7 @@ use crate::collection::collection::{Collection, LazyCollection, Stamp};
 use crate::collection::manager;
 use crate::error::{DbError, DbResult};
 use crate::storage::lock::DbLock;
+use crate::storage::file_storage::Durability;
 use crate::storage::metadata::DbMetadata;
 use crate::storage::{codec, definition, file_storage, rekey};
 
@@ -34,6 +36,7 @@ pub struct Store {
     pub cache: Mutex<LruCache>,
     pub buffer: WriteBuffer,
     key: RwLock<Option<[u8; 32]>>,
+    fsync: AtomicBool,
     /// Held while writing and for as long as there are unflushed writes.
     lock: Mutex<Option<DbLock>>,
 }
@@ -51,6 +54,7 @@ impl Store {
             cache: Mutex::new(LruCache::new()),
             buffer,
             key: RwLock::new(key),
+            fsync: AtomicBool::new(false),
             lock: Mutex::new(None),
         }
     }
@@ -64,14 +68,31 @@ impl Store {
         Ok(())
     }
 
-    /// Key to write with. Another process may have encrypted or decrypted the
+    /// Key to write with. Another process may have changed the encryption of the
     /// database since it was opened, so the metadata on disk decides.
-    fn write_key(&self) -> DbResult<Option<[u8; 32]>> {
+    pub fn write_key(&self) -> DbResult<Option<[u8; 32]>> {
         let (metadata, _) = DbMetadata::load(&self.data_path)?;
         if !metadata.encrypted {
             return Ok(None);
         }
-        self.key()?.map(Some).ok_or(DbError::EncryptionRequired)
+        let key = self.key()?.ok_or(DbError::EncryptionRequired)?;
+        if let Some(check) = metadata.check_key(&key) {
+            check?;
+        }
+        Ok(Some(key))
+    }
+
+    /// Wait for writes to reach the device from now on.
+    pub fn set_fsync(&self, fsync: bool) {
+        self.fsync.store(fsync, Ordering::Relaxed);
+    }
+
+    pub fn durability(&self) -> Durability {
+        if self.fsync.load(Ordering::Relaxed) {
+            Durability::Disk
+        } else {
+            Durability::Os
+        }
     }
 
     pub fn clear_cache(&self) {
@@ -152,6 +173,7 @@ impl Store {
         file_storage::write_atomic(
             &file_storage::collection_path(&self.data_path, name),
             &data,
+            self.durability(),
         )?;
         col.stamp.data = data;
         Ok(())
@@ -212,7 +234,12 @@ impl Store {
             }
 
             change(col, key.as_ref())?;
-            col.stamp.definition = definition::write(&self.data_path, name, &col.definition())?;
+            col.stamp.definition = definition::write(
+                &self.data_path,
+                name,
+                &col.definition(),
+                self.durability(),
+            )?;
             Ok(())
         })
     }

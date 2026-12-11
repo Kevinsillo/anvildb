@@ -70,9 +70,18 @@ fn index_name(fields: &str, composite_allowed: bool) -> DbResult<String> {
 }
 
 /// Fail on a wrong key instead of letting it create files the right one cannot
-/// read. Decrypting the smallest collection is enough to tell; a database with no
-/// collections has nothing to check against.
-fn verify_key(data_path: &str, names: &[String], key: &[u8; 32]) -> DbResult<()> {
+/// read.
+fn verify_key(
+    data_path: &str,
+    metadata: &DbMetadata,
+    names: &[String],
+    key: &[u8; 32],
+) -> DbResult<()> {
+    if let Some(check) = metadata.check_key(key) {
+        return check;
+    }
+
+    // Databases without a check value: decrypting the smallest collection tells
     let smallest = names
         .iter()
         .map(|name| file_storage::collection_path(data_path, name))
@@ -117,11 +126,15 @@ impl Engine {
             let _lock = DbLock::acquire(data_path)?;
             (metadata, existed) = DbMetadata::load(data_path)?;
             if !existed {
-                metadata.encrypted = encryption_key.is_some();
+                metadata.set_key(encryption_key)?;
                 metadata.save(data_path)?;
             }
             names = file_storage::list_collection_files(data_path)?;
             let key = encryption_key.filter(|_| metadata.encrypted);
+            // Before migrating: a wrong key would encrypt the old files with it
+            if let Some(key) = key {
+                verify_key(data_path, &metadata, &names, key)?;
+            }
             for name in &names {
                 file_storage::migrate_if_legacy(data_path, name, key)?;
             }
@@ -129,7 +142,7 @@ impl Engine {
 
         if metadata.encrypted {
             let key = encryption_key.ok_or(DbError::EncryptionRequired)?;
-            verify_key(data_path, &names, key)?;
+            verify_key(data_path, &metadata, &names, key)?;
         }
 
         let mut initial_warnings: Vec<String> = Vec::new();
@@ -204,6 +217,12 @@ impl Engine {
         self.store.flush_collection(collection)
     }
 
+    /// With `fsync`, a write only returns once it is on the device, so it
+    /// survives a power failure. Slower. Off by default.
+    pub fn configure_durability(&self, fsync: bool) {
+        self.store.set_fsync(fsync);
+    }
+
     /// Reconfigure buffer thresholds.
     ///
     /// With `max_docs > 1` writes are batched and the database stays locked for
@@ -256,7 +275,7 @@ impl Engine {
                 rekey::stage(&self.data_path, &name, &data)?;
             }
 
-            metadata.encrypted = new_key.is_some();
+            metadata.set_key(new_key.as_ref())?;
             rekey::commit(&self.data_path, &metadata)?;
             self.store.set_key(new_key)?;
             // Reloaded from the new files on next use
@@ -269,13 +288,14 @@ impl Engine {
     /// Create a new collection.
     pub fn create_collection(&self, name: &str) -> DbResult<()> {
         self.store.exclusive(|| {
-            let (metadata, _) = DbMetadata::load(&self.data_path)?;
-            let key = self.store.key()?;
-            if metadata.encrypted && key.is_none() {
-                return Err(DbError::EncryptionRequired);
-            }
-            let key = key.filter(|_| metadata.encrypted);
-            let col = manager::create_collection(&self.data_path, name, key.as_ref())?;
+            let key = self.store.write_key()?;
+            self.ensure_key_check(key.as_ref())?;
+            let col = manager::create_collection(
+                &self.data_path,
+                name,
+                key.as_ref(),
+                self.store.durability(),
+            )?;
             self.collections
                 .write()
                 .map_err(poisoned)?
@@ -283,6 +303,16 @@ impl Engine {
             self.store.clear_cache();
             Ok(())
         })
+    }
+
+    /// Give databases encrypted before 0.8 their check value. Requires the lock.
+    fn ensure_key_check(&self, key: Option<&[u8; 32]>) -> DbResult<()> {
+        let (mut metadata, _) = DbMetadata::load(&self.data_path)?;
+        if key.is_some() && metadata.key_check.is_none() {
+            metadata.set_key(key)?;
+            metadata.save(&self.data_path)?;
+        }
+        Ok(())
     }
 
     /// Drop a collection.
@@ -1088,7 +1118,9 @@ mod tests {
         let docs = [serde_json::json!({"id": "1"})];
         rekey::stage(&dir.0, "c", &codec::encode_docs(&docs, Some(&KEY)).unwrap()).unwrap();
         if committed {
-            rekey::commit(&dir.0, &DbMetadata { version: 3, encrypted: true }).unwrap();
+            let mut metadata = DbMetadata::default();
+            metadata.set_key(Some(&KEY)).unwrap();
+            rekey::commit(&dir.0, &metadata).unwrap();
         }
     }
 
@@ -1136,5 +1168,39 @@ mod tests {
 
         assert!(matches!(Engine::open(&dir.0, Some(&[8; 32])), Err(DbError::DecryptionFailed(_))));
         assert!(Engine::open(&dir.0, Some(&KEY)).is_ok());
+    }
+
+    #[test]
+    fn a_wrong_key_is_recognized_without_collections() {
+        let dir = Dir::new("empty_wrong_key");
+        drop(Engine::open(&dir.0, Some(&KEY)).unwrap());
+
+        assert!(matches!(Engine::open(&dir.0, Some(&[8; 32])), Err(DbError::DecryptionFailed(_))));
+        assert!(Engine::open(&dir.0, Some(&KEY)).is_ok());
+    }
+
+    #[test]
+    fn databases_without_a_key_check_get_one() {
+        let dir = Dir::new("old_encrypted");
+        let engine = Engine::open(&dir.0, Some(&KEY)).unwrap();
+        engine.create_collection("a").unwrap();
+        // As written by versions before 0.8
+        std::fs::write(format!("{}/metadata.json", dir.0), r#"{"version":3,"encrypted":true}"#).unwrap();
+        drop(engine);
+
+        assert!(Engine::open(&dir.0, Some(&[8; 32])).is_err());
+        Engine::open(&dir.0, Some(&KEY)).unwrap().create_collection("b").unwrap();
+        assert!(DbMetadata::load(&dir.0).unwrap().0.key_check.is_some());
+    }
+
+    #[test]
+    fn a_key_changed_by_another_process_stops_writes() {
+        let dir = Dir::new("stale_key");
+        let stale = Engine::open(&dir.0, Some(&KEY)).unwrap();
+        let other = Engine::open(&dir.0, Some(&KEY)).unwrap();
+        other.decrypt(&KEY).unwrap();
+        other.encrypt(&[8; 32]).unwrap();
+
+        assert!(matches!(stale.create_collection("c"), Err(DbError::DecryptionFailed(_))));
     }
 }

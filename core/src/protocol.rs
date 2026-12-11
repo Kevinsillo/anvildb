@@ -113,6 +113,20 @@ struct Name {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CreateCollection {
+    name: String,
+    #[serde(default)]
+    if_not_exists: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigureDurability {
+    fsync: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CollectionName {
     collection: String,
 }
@@ -250,8 +264,11 @@ pub fn execute(engine: &Engine, request: &Request) -> DbResult<Value> {
         }
 
         "create_collection" => {
-            let p: Name = request.params()?;
-            engine.create_collection(&p.name).map(done)
+            let p: CreateCollection = request.params()?;
+            match engine.create_collection(&p.name) {
+                Err(DbError::CollectionAlreadyExists(_)) if p.if_not_exists => Ok(Value::Null),
+                result => result.map(done),
+            }
         }
         "drop_collection" => {
             let p: Name = request.params()?;
@@ -347,6 +364,11 @@ pub fn execute(engine: &Engine, request: &Request) -> DbResult<Value> {
             engine.configure_buffer(p.max_docs as usize, p.flush_interval_secs.into());
             Ok(Value::Null)
         }
+        "configure_durability" => {
+            let p: ConfigureDurability = request.params()?;
+            engine.configure_durability(p.fsync);
+            Ok(Value::Null)
+        }
         "clear_cache" => {
             request.params::<NoParams>()?;
             engine.clear_cache();
@@ -396,6 +418,10 @@ mod tests {
 
         assert_eq!(data(&db, "version", json!({}))["protocol"], PROTOCOL_VERSION);
         data(&db, "create_collection", json!({"name": c}));
+        data(&db, "create_collection", json!({"name": c, "if_not_exists": true}));
+        let again = json!({"cmd": "create_collection", "params": {"name": c}}).to_string();
+        assert_eq!(error_code(&db, &again), 1201);
+        data(&db, "configure_durability", json!({"fsync": true}));
         assert_eq!(data(&db, "list_collections", json!({})), json!([c]));
         data(&db, "set_schema", json!({"collection": c, "schema": {"name": "string"}}));
         data(&db, "create_index", json!({"collection": c, "field": "name", "index_type": "unique"}));

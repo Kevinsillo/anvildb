@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -63,7 +64,7 @@ pub fn migrate_if_legacy(data_path: &str, name: &str, key: Option<&[u8; 32]>) ->
         let contents = fs::read_to_string(&ndjson)?;
         let docs = parse_ndjson(&contents);
         let encoded = codec::encode_docs(&docs, key)?;
-        write_atomic(&anvil, &encoded)?;
+        write_atomic(&anvil, &encoded, Durability::Disk)?;
         fs::remove_file(&ndjson)?;
         return Ok(());
     }
@@ -79,7 +80,7 @@ pub fn migrate_if_legacy(data_path: &str, name: &str, key: Option<&[u8; 32]>) ->
             serde_json::from_str(trimmed)?
         };
         let encoded = codec::encode_docs(&docs, key)?;
-        write_atomic(&anvil, &encoded)?;
+        write_atomic(&anvil, &encoded, Durability::Disk)?;
         fs::remove_file(&json)?;
         return Ok(());
     }
@@ -96,17 +97,48 @@ fn parse_ndjson(content: &str) -> Vec<Value> {
         .collect()
 }
 
+/// How far a write must have gone before it counts as done.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Durability {
+    /// Handed to the operating system: survives the death of the process.
+    Os,
+    /// On the device: also survives a power failure.
+    Disk,
+}
+
 /// Replace a file's contents so that readers see either the old or the new
 /// version, never a partial one (temp file + rename).
 ///
 /// Callers must hold the database lock: the temp name is only unique per process.
-pub fn write_atomic(path: &Path, contents: &[u8]) -> DbResult<()> {
+pub fn write_atomic(path: &Path, contents: &[u8], durability: Durability) -> DbResult<()> {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
     let tmp_path = path.with_file_name(format!(".{}.{}.tmp", file_name, std::process::id()));
 
-    fs::write(&tmp_path, contents)?;
+    let mut tmp = fs::File::create(&tmp_path)?;
+    tmp.write_all(contents)?;
+    if durability == Durability::Disk {
+        tmp.sync_all()?;
+    }
+    drop(tmp);
     fs::rename(&tmp_path, path)?;
 
+    match path.parent() {
+        Some(dir) if durability == Durability::Disk => sync_dir(dir),
+        _ => Ok(()),
+    }
+}
+
+/// Make the renames done in a directory survive a power failure.
+#[cfg(all(unix, not(miri)))]
+pub fn sync_dir(dir: &Path) -> DbResult<()> {
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+/// Directories cannot be opened to be synced outside Unix, and Miri cannot
+/// `fsync` them either.
+#[cfg(any(not(unix), miri))]
+pub fn sync_dir(_dir: &Path) -> DbResult<()> {
     Ok(())
 }
 
@@ -168,8 +200,8 @@ mod tests {
         let dir = TempDir::new();
         let path = Path::new(dir.path()).join("file");
 
-        write_atomic(&path, b"one").unwrap();
-        write_atomic(&path, b"two").unwrap();
+        write_atomic(&path, b"one", Durability::Os).unwrap();
+        write_atomic(&path, b"two", Durability::Disk).unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"two");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);

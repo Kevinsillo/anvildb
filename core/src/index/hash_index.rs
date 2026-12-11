@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::error::DbResult;
 use crate::storage::codec;
+use crate::storage::file_storage::{self, Durability};
 
 /// A hash index maps field values (as strings) to lists of document positions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,11 +43,12 @@ impl HashIndex {
 
     /// Persist the index to disk (compressed, optionally encrypted).
     pub fn save(&self, data_path: &str, collection: &str, key: Option<&[u8; 32]>) -> DbResult<()> {
-        crate::storage::file_storage::ensure_indexes_dir(data_path)?;
+        file_storage::ensure_indexes_dir(data_path)?;
         let path = index_path(data_path, collection, &self.field);
         let json = serde_json::to_string(self)?;
         let encoded = codec::encode_raw(json.as_bytes(), key)?;
-        crate::storage::file_storage::write_atomic(&path, &encoded)?;
+        // Snapshots are never read back, so they need not survive a power failure
+        file_storage::write_atomic(&path, &encoded, Durability::Os)?;
         Ok(())
     }
 
