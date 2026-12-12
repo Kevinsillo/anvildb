@@ -1,6 +1,6 @@
 [package]
 name = "anvildb-core"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 # std::fs::File::lock
 rust-version = "1.89"
