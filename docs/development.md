@@ -47,7 +47,7 @@ Output: `target/debug/libanvildb.so`
 cargo build --release
 ```
 
-Output: `target/release/libanvildb.so` (optimized with LTO, stripped) and `target/release/anvildb-server`
+Output: `target/release/libanvildb.so` (optimized with LTO, stripped), `target/release/anvildb-server` and `target/release/anvildb` (the [shell](cli.md))
 
 The PHP wrapper looks in `target/release/` before `target/debug/`: remove or rebuild an old release build, or it will be used instead of your debug one.
 

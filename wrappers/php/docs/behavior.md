@@ -81,6 +81,7 @@ What AnvilDB does and does not do.
 - Environment variables: `ANVILDB_DRIVER` (`ffi` or `process`) forces a driver; `ANVILDB_LIB_PATH` and `ANVILDB_BIN_PATH` point to a library or server binary elsewhere.
 - Binaries included: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `aarch64-darwin`, `x86_64-windows`.
 - `anvildb-server` needs the execute bit. If your deployment drops it, the `process` driver fails naming the file; run `chmod +x lib/*/anvildb-server`.
+- `lib/<platform>/anvildb` is an interactive SQL shell for a database directory (`lib/x86_64-linux/anvildb data`). The wrapper never starts it; see the [shell docs](../../../docs/cli.md).
 - Every user that writes to a database needs write permission on its directory and subdirectories.
 - A wrong encryption key fails on open. Databases encrypted before 0.8 and holding no collections cannot tell.
 

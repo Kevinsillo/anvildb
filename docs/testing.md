@@ -11,6 +11,7 @@ The project has three test suites:
 | Rust unit tests | Rust | `cargo test` | `mod tests` at the end of each file in `core/src/` |
 | Rust integration tests | Rust | `cargo test` | `core/tests/integration_test.rs` |
 | SQL against SQLite | Rust | `cargo test --test sql_oracle` | `core/tests/sql_oracle.rs` |
+| Shell (`anvildb`) | Rust | `cargo test --test cli` | `core/tests/cli.rs`, plus `mod tests` in `core/src/bin/anvildb/` |
 | PHP integration tests | PHP | PHPUnit | `wrappers/php/tests/Integration/AnvilDbTest.php` |
 
 ## Running Tests

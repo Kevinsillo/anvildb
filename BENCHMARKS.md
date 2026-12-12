@@ -10,6 +10,45 @@ php benchmarks/benchmark.php 10000
 
 ---
 
+## v0.11.0 — OR/NOT conditions, SQL and the `anvildb` shell
+
+> 2026-12-12 | PHP 8.4.28 | Rust stable | Linux x86_64 | 10,000 records | FFI driver | median of 5 runs
+
+**CRUD**
+
+| Operation | Time | Throughput |
+|---|---:|---|
+| Bulk insert (10x1000) | 131ms | ~76k docs/s |
+| Read all (10k docs) | 14ms | ~714k docs/s |
+
+**Queries**
+
+| Operation | Time | Results |
+|---|---:|---|
+| Filter (`=` admin) | 3.9ms | 2,500 |
+| Filter + sort + limit(100) | 2.8ms | 100 |
+| whereBetween(age, 30, 50) | 3.4ms | 2,625 |
+| whereIn(role, 2 values) | 6.4ms | 5,000 |
+| Count with filter | 0.2ms | 6,666 |
+
+**Aggregations**
+
+| Operation | Time |
+|---|---:|
+| sum + avg + min + max | 3.0ms |
+| group_by(role) + count + avg | 5.2ms |
+
+Same machine and settings as v0.8.0, which was measured again in the same session: no operation differs by more than the noise of the measurement (about 0.2ms). Nothing in these versions was meant to change speed.
+
+### Changes
+
+- Conditions with `or`/`and`/`not`, nested field paths, `select`, multi-key `order_by`, `starts_with`/`ends_with`
+- `sql` command: `SELECT`, `INSERT`, `UPDATE` and `DELETE` translated to the same queries as above
+- `anvildb` shell, and the `describe` command
+- Binary size grew because of the SQL parser: `libanvildb.so` 1.1 MB to 4.3 MB, `anvildb-server` 1.1 MB to 3.6 MB
+
+---
+
 ## v0.8.0 — Multi-process integrity, single JSON protocol
 
 > 2026-12-11 | PHP 8.4.28 | Rust stable | Linux x86_64 | 10,000 records | FFI driver | median of 5 runs

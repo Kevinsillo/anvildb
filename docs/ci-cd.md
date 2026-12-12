@@ -68,20 +68,20 @@ That's it. The workflow automatically:
 
 ### Target Platforms
 
-Each release archive contains two artifacts: the FFI library and the `anvildb-server` binary (used as fallback when `ext-ffi` is unavailable).
+Each release archive contains three artifacts: the FFI library, the `anvildb-server` binary (used as fallback when `ext-ffi` is unavailable) and the [`anvildb` shell](cli.md).
 
-| Target | OS | Library | Binary |
-|--------|-----|----------|--------|
-| `x86_64-unknown-linux-gnu` | Ubuntu | `libanvildb.so` | `anvildb-server` |
-| `aarch64-unknown-linux-gnu` | Ubuntu (cross) | `libanvildb.so` | `anvildb-server` |
-| `x86_64-apple-darwin` | macOS 15 | `libanvildb.dylib` | `anvildb-server` |
-| `aarch64-apple-darwin` | macOS 14 (Apple Silicon) | `libanvildb.dylib` | `anvildb-server` |
-| `x86_64-pc-windows-msvc` | Windows | `anvildb.dll` | `anvildb-server.exe` |
+| Target | OS | Library | Server | Shell |
+|--------|-----|----------|--------|-------|
+| `x86_64-unknown-linux-gnu` | Ubuntu | `libanvildb.so` | `anvildb-server` | `anvildb` |
+| `aarch64-unknown-linux-gnu` | Ubuntu (cross) | `libanvildb.so` | `anvildb-server` | `anvildb` |
+| `x86_64-apple-darwin` | macOS 15 | `libanvildb.dylib` | `anvildb-server` | `anvildb` |
+| `aarch64-apple-darwin` | macOS 15 (Apple Silicon) | `libanvildb.dylib` | `anvildb-server` | `anvildb` |
+| `x86_64-pc-windows-msvc` | Windows | `anvildb.dll` | `anvildb-server.exe` | `anvildb.exe` |
 
 ### Cross-compilation notes
 
 - **aarch64-linux** uses `gcc-aarch64-linux-gnu` as a cross-linker
-- **macOS** targets run on native runners (x86 on macos-15, ARM on macos-14)
+- **macOS** targets run on native runners (both on macos-15)
 - **Windows** builds use MSVC toolchain
 
 ## Versioning
