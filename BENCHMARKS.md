@@ -10,6 +10,56 @@ php benchmarks/benchmark.php 10000
 
 ---
 
+## v0.12.0 — `exists`, `distinct` and early stop at `limit`
+
+> 2026-12-12 | PHP 8.4.28 | Rust stable | Linux x86_64 | 10,000 records | FFI driver | median of 7 runs, v0.11.0 and v0.12.0 alternated
+
+**CRUD**
+
+| Operation | v0.11.0 | v0.12.0 |
+|---|---:|---:|
+| Bulk insert (10x1000) | 134ms | 134ms |
+| Read all (10k docs) | 14.1ms | 14.3ms |
+
+**Queries**
+
+| Operation | v0.11.0 | v0.12.0 |
+|---|---:|---:|
+| Filter (`=` admin) | 4.4ms | 4.4ms |
+| Filter + sort + limit(100) | 3.1ms | 3.0ms |
+| whereBetween(age, 30, 50) | 3.6ms | 3.5ms |
+| whereIn(role, 2 values) | 6.5ms | 6.6ms |
+| Count with filter | 0.3ms | 0.3ms |
+
+**Aggregations**
+
+| Operation | v0.11.0 | v0.12.0 |
+|---|---:|---:|
+| sum + avg + min + max | 3.5ms | 3.4ms |
+| group_by(role) + count + avg | 5.6ms | 5.7ms |
+
+Nothing above changes beyond the noise of the measurement, as expected: a query without `limit`, or with a sort, grouping or `distinct`, takes the same path as before. A first run of both versions one after the other showed everything 3-9% slower in the second, including bulk inserts, which this version does not touch, so the machine drifts between runs; hence the alternation.
+
+**Queries with `limit` and no sort** (100,000 documents, a different filter in each run so the result cache does not answer)
+
+| Operation | v0.11.0 | v0.12.0 |
+|---|---:|---:|
+| Filter (`=` admin, 25,000 match) + limit(1) | 16.6ms | 0.09ms |
+| Filter (`=` admin) + limit(100) | 16.5ms | 0.16ms |
+| Filter matching nothing + limit(1) | 9.4ms | 10.2ms |
+| Filter (`=` admin), no limit | 32.0ms | 32.1ms |
+
+The query stops reading once it has the page. When few documents match, it still reads the whole collection.
+
+### Changes
+
+- `exists` operator: the document has the field, even holding `null`
+- `distinct` in queries, and `SELECT DISTINCT` in SQL
+- Queries with `limit` and no sort stop at the end of the page
+- PHP: `select()`, `distinct()`, `first()` and `exists()` in the query builder
+
+---
+
 ## v0.11.0 — OR/NOT conditions, SQL and the `anvildb` shell
 
 > 2026-12-12 | PHP 8.4.28 | Rust stable | Linux x86_64 | 10,000 records | FFI driver | median of 5 runs
