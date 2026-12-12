@@ -47,7 +47,11 @@ fn run(args: &[&str], stdin: Option<&str>, key: Option<&str>) -> Output {
         None => command.env_remove("ANVILDB_KEY"),
     };
     let mut child = command.spawn().unwrap();
-    child.stdin.take().unwrap().write_all(stdin.unwrap_or("").as_bytes()).unwrap();
+    // A shell that fails at once (no key, bad usage) may close its input before we write.
+    match child.stdin.take().unwrap().write_all(stdin.unwrap_or("").as_bytes()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => panic!("{error}"),
+        _ => {}
+    }
     child.wait_with_output().unwrap()
 }
 
