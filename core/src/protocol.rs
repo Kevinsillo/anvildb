@@ -335,6 +335,10 @@ pub fn execute(engine: &Engine, request: &Request) -> DbResult<Value> {
             let p: Query = request.params()?;
             engine.query(p.spec.get()).map(Value::Array)
         }
+        "describe" => {
+            let p: CollectionName = request.params()?;
+            engine.describe(&p.collection)
+        }
         "count" => {
             let p: Count = request.params()?;
             let filter = p.filter.map_or("", RawValue::get);

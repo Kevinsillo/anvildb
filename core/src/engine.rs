@@ -599,6 +599,31 @@ impl Engine {
         })
     }
 
+    /// What a collection holds and declares: its document count, indexes and schema.
+    pub fn describe(&self, collection: &str) -> DbResult<Value> {
+        self.read(collection, |col| {
+            let definition = col.definition();
+            let indexes: Vec<Value> = definition
+                .indexes
+                .iter()
+                .map(|index| serde_json::json!({ "field": index.field, "type": index.kind }))
+                .collect();
+            let schema = definition.schema.map(|schema| {
+                schema
+                    .fields
+                    .into_iter()
+                    .map(|(field, kind)| (field, Value::String(kind)))
+                    .collect::<serde_json::Map<String, Value>>()
+            });
+            Ok(serde_json::json!({
+                "collection": col.name,
+                "documents": col.documents.len(),
+                "indexes": indexes,
+                "schema": schema,
+            }))
+        })
+    }
+
     /// Create an index on a field. A unique index may span several fields,
     /// given as a comma-separated list.
     pub fn create_index(
@@ -1127,6 +1152,31 @@ mod tests {
             serde_json::json!({"id": "2"}),
             serde_json::json!({"id": "3"}),
         ]);
+    }
+
+    #[test]
+    fn describe_reports_count_indexes_and_schema() {
+        let dir = Dir::new("describe");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine.create_collection("empty").unwrap();
+        engine.bulk_insert("c", r#"[{"id":"1","n":1},{"id":"2","n":2}]"#).unwrap();
+        engine.create_index("c", "id", "unique").unwrap();
+        engine.create_index("c", "n", "range").unwrap();
+        engine.set_schema("c", r#"{"n":"int"}"#).unwrap();
+
+        assert_eq!(
+            engine.describe("c").unwrap(),
+            serde_json::json!({
+                "collection": "c",
+                "documents": 2,
+                "indexes": [{"field": "id", "type": "unique"}, {"field": "n", "type": "range"}],
+                "schema": {"n": "int"},
+            })
+        );
+        let empty = engine.describe("empty").unwrap();
+        assert_eq!((empty["documents"].clone(), empty["schema"].clone()), (0.into(), Value::Null));
+        assert!(matches!(engine.describe("missing"), Err(DbError::CollectionNotFound(_))));
     }
 
     // -- Changing the encryption --

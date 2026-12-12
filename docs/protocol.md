@@ -48,6 +48,7 @@ Params ending in `?` are optional.
 | `delete_where` | `collection`, `filter` | number of documents deleted |
 | `query` | `spec` | array of results |
 | `count` | `collection`, `filter?` | number |
+| `describe` | `collection` | `{"collection", "documents", "indexes": [{"field", "type"}], "schema"}` (`schema` is `null` if none) |
 | `sql` | `query`, `params?` (array for the `?`) | rows, or `{"affected", "ids"?}`; see [SQL](sql.md) |
 | `create_index` | `collection`, `field`, `index_type?` (`hash`, `unique`, `range`) | `null` |
 | `drop_index` | `collection`, `field` | `null` |
