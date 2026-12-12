@@ -19,6 +19,8 @@ class QueryBuilder
     private array $aggregations = [];
     private ?array $groupBy = null;
     private ?array $orderBy = null;
+    private ?array $select = null;
+    private bool $distinct = false;
     private ?int $limit = null;
     private ?int $offset = null;
 
@@ -306,6 +308,43 @@ class QueryBuilder
     }
 
     /**
+     * Keep only some fields in each result. A field a document lacks comes out `null`.
+     *
+     * @param array<int, string|array{field: string, as: string}> $fields Field names (dot notation
+     *        for nested fields), or `['field' => 'address.city', 'as' => 'city']` to rename one
+     *
+     * @return self Chainable
+     *
+     * Cannot be combined with aggregations or `groupBy()`.
+     *
+     * ```php
+     * $qb->select(['name', ['field' => 'address.city', 'as' => 'city']])->get();
+     * ```
+     */
+    public function select(array $fields): self
+    {
+        $this->select = $fields;
+        return $this;
+    }
+
+    /**
+     * Remove repeated rows from the result, keeping the first of each. Use it with
+     * `select()`: without it every document is compared whole, and each has its own `id`.
+     * Duplicates go before `offset()` and `limit()` apply.
+     *
+     * @return self Chainable
+     *
+     * ```php
+     * $roles = $collection->select(['role'])->distinct()->orderBy('role')->get();
+     * ```
+     */
+    public function distinct(): self
+    {
+        $this->distinct = true;
+        return $this;
+    }
+
+    /**
      * Limit the number of results returned.
      *
      * @param int $limit Maximum number of documents to return
@@ -380,6 +419,12 @@ class QueryBuilder
         if ($this->orderBy !== null) {
             $spec['order_by'] = $this->orderBy;
         }
+        if ($this->select !== null) {
+            $spec['select'] = $this->select;
+        }
+        if ($this->distinct) {
+            $spec['distinct'] = true;
+        }
         if ($this->limit !== null) {
             $spec['limit'] = $this->limit;
         }
@@ -388,6 +433,37 @@ class QueryBuilder
         }
 
         return $this->driver->call('query', ['spec' => $spec]);
+    }
+
+    /**
+     * The first matching document, or `null` if there is none. It stops reading at the
+     * first match unless the query is sorted, grouped or `distinct`.
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws AnvilDbException If the query fails
+     *
+     * ```php
+     * $admin = $collection->where('role', '=', 'admin')->first();
+     * ```
+     */
+    public function first(): ?array
+    {
+        return (clone $this)->limit(1)->get()[0] ?? null;
+    }
+
+    /**
+     * Whether any document matches the current filters. Stops at the first match.
+     *
+     * @throws AnvilDbException If the query fails
+     *
+     * ```php
+     * if ($collection->where('email', '=', $email)->exists()) { ... }
+     * ```
+     */
+    public function exists(): bool
+    {
+        return $this->first() !== null;
     }
 
     /**

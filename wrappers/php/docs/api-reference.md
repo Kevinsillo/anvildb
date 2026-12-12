@@ -195,7 +195,7 @@ Obtained with [`AnvilDb::collection()`](#collection).
 | Group | Methods |
 |-------|---------|
 | Documents | [`insert`](#insert), [`bulkInsert`](#bulkinsert), [`find`](#find), [`update`](#update), [`patch`](#patch), [`upsert`](#upsert), [`delete`](#delete), [`all`](#all), [`count`](#count) |
-| Start a query | [`where`](#query-shortcuts), [`whereBetween`](#query-shortcuts), [`whereIn`](#query-shortcuts), [`whereNotIn`](#query-shortcuts), [`join`](#query-shortcuts), [`leftJoin`](#query-shortcuts), [`sum`](#query-shortcuts), [`avg`](#query-shortcuts), [`min`](#query-shortcuts), [`max`](#query-shortcuts), [`groupBy`](#query-shortcuts), [`orderBy`](#query-shortcuts) |
+| Start a query | [`where`](#query-shortcuts), [`whereBetween`](#query-shortcuts), [`whereIn`](#query-shortcuts), [`whereNotIn`](#query-shortcuts), [`join`](#query-shortcuts), [`leftJoin`](#query-shortcuts), [`sum`](#query-shortcuts), [`avg`](#query-shortcuts), [`min`](#query-shortcuts), [`max`](#query-shortcuts), [`groupBy`](#query-shortcuts), [`orderBy`](#query-shortcuts), [`select`](#query-shortcuts), [`distinct`](#query-shortcuts) |
 | Structure | [`createIndex`](#createindex), [`dropIndex`](#dropindex), [`setSchema`](#setschema) |
 | CSV | [`exportCsv`](#exportcsv), [`importCsv`](#importcsv) |
 | Other | [`getName`](#getname), [`flush`](#flush-1) |
@@ -290,7 +290,7 @@ Returns the number of documents.
 
 ### Query shortcuts
 
-`where`, `whereBetween`, `whereIn`, `whereNotIn`, `join`, `leftJoin`, `sum`, `avg`, `min`, `max`, `groupBy` and `orderBy` start a [`QueryBuilder`](#querybuilder) on this collection and take the same arguments as the methods of that name there.
+`where`, `whereBetween`, `whereIn`, `whereNotIn`, `join`, `leftJoin`, `sum`, `avg`, `min`, `max`, `groupBy`, `orderBy`, `select` and `distinct` start a [`QueryBuilder`](#querybuilder) on this collection and take the same arguments as the methods of that name there.
 
 ```php
 $collection->where('age', '>=', 18)->orderBy('name')->limit(10)->get();
@@ -380,8 +380,9 @@ A chainable query. Every method that builds the query returns the same builder; 
 | Filters | [`where`](#where), [`whereBetween`](#wherebetween), [`whereIn`](#wherein), [`whereNotIn`](#wherenotin) |
 | Joins | [`join`](#join), [`leftJoin`](#leftjoin) |
 | Aggregations | [`sum`, `avg`, `min`, `max`](#sum-avg-min-max), [`groupBy`](#groupby) |
+| Shape of the result | [`select`](#select), [`distinct`](#distinct) |
 | Order and paging | [`orderBy`](#orderby), [`limit`](#limit), [`offset`](#offset) |
-| Run | [`get`](#get), [`count`](#count-1), [`update`](#update-1), [`delete`](#delete-1) |
+| Run | [`get`](#get), [`first`](#first), [`exists`](#exists), [`count`](#count-1), [`update`](#update-1), [`delete`](#delete-1) |
 
 ### `where`
 
@@ -485,6 +486,30 @@ orderBy(string $field, string $direction = 'asc'): self
 
 Sets the sort order. Direction: `asc` or `desc`.
 
+### `select`
+
+```php
+select(array $fields): self
+```
+
+Keeps only some fields in each result. Each item is a field name (dot notation reaches nested fields) or `['field' => 'address.city', 'as' => 'city']` to rename it. A field a document lacks comes out `null`. It cannot be combined with aggregations or `groupBy()`.
+
+```php
+$collection->select(['name', ['field' => 'address.city', 'as' => 'city']])->get();
+```
+
+### `distinct`
+
+```php
+distinct(): self
+```
+
+Removes repeated rows from the result, keeping the first of each, before `offset()` and `limit()` apply. Use it with `select()`: without it every document is compared whole, and each one has its own `id`. A missing field equals `null`, and `30` equals `30.0`. It cannot be combined with aggregations or `groupBy()`.
+
+```php
+$roles = $collection->select(['role'])->distinct()->orderBy('role')->get();
+```
+
 ### `limit`
 
 ```php
@@ -508,6 +533,30 @@ get(): array
 ```
 
 Runs the query and returns the matching documents.
+
+### `first`
+
+```php
+first(): ?array
+```
+
+Returns the first matching document, or `null` if there is none. It stops reading at the first match, unless the query is sorted, grouped or `distinct`.
+
+```php
+$admin = $collection->where('role', '=', 'admin')->first();
+```
+
+### `exists`
+
+```php
+exists(): bool
+```
+
+Whether any document matches. Like `first()`, it stops at the first match.
+
+```php
+if ($collection->where('email', '=', $email)->exists()) { /* ... */ }
+```
 
 ### `count`
 

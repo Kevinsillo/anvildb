@@ -182,6 +182,37 @@ class AnvilDbTest extends TestCase
         $this->assertSame(['Beto', 'Carla'], array_column($noValue, 'name'));
     }
 
+    public function testSelectDistinctFirstAndExists(): void
+    {
+        $this->db->createCollection('visits');
+        $visits = $this->db->collection('visits');
+        $visits->bulkInsert([
+            ['page' => '/b', 'country' => 'ES', 'ms' => 30],
+            ['page' => '/a', 'country' => 'PE', 'ms' => 10],
+            ['page' => '/b', 'country' => 'ES', 'ms' => 20],
+            ['page' => '/a', 'country' => 'ES', 'ms' => 40],
+        ]);
+
+        $pages = $visits->select(['page'])->distinct()->orderBy('page')->get();
+        $this->assertSame([['page' => '/a'], ['page' => '/b']], $pages);
+
+        $pairs = $visits->select(['page', ['field' => 'country', 'as' => 'c']])->distinct()->orderBy('page')->get();
+        $this->assertSame(
+            [['c' => 'PE', 'page' => '/a'], ['c' => 'ES', 'page' => '/a'], ['c' => 'ES', 'page' => '/b']],
+            array_map(fn(array $row) => ['c' => $row['c'], 'page' => $row['page']], $pairs)
+        );
+
+        $second = $visits->select(['page'])->distinct()->orderBy('page')->offset(1)->limit(1)->get();
+        $this->assertSame([['page' => '/b']], $second);
+
+        $first = $visits->where('country', '=', 'PE')->first();
+        $this->assertSame('/a', $first['page']);
+        $this->assertNull($visits->where('country', '=', 'FR')->first());
+        $this->assertTrue($visits->where('page', '=', '/b')->exists());
+        $this->assertFalse($visits->where('page', '=', '/c')->exists());
+        $this->assertSame(10, $visits->orderBy('ms')->first()['ms']);
+    }
+
     public function testSqlSelectsAndWritesWithParameters(): void
     {
         $this->db->createCollection('people');
@@ -201,15 +232,29 @@ class AnvilDbTest extends TestCase
         $this->assertSame([['n' => 2]], $this->db->sql('SELECT COUNT(*) AS n FROM people'));
     }
 
+    public function testSqlSelectDistinct(): void
+    {
+        $this->db->createCollection('people');
+        $this->db->collection('people')->bulkInsert([
+            ['name' => 'Ana', 'role' => 'admin'],
+            ['name' => 'Beto', 'role' => 'user'],
+            ['name' => 'Carla', 'role' => 'user'],
+        ]);
+
+        $roles = $this->db->sql('SELECT DISTINCT role FROM people ORDER BY role');
+
+        $this->assertSame([['role' => 'admin'], ['role' => 'user']], $roles);
+    }
+
     public function testSqlRefusesWhatItDoesNotSupport(): void
     {
         $this->db->createCollection('people');
 
         try {
-            $this->db->sql('SELECT DISTINCT name FROM people');
-            $this->fail('DISTINCT should be refused');
+            $this->db->sql('SELECT UPPER(name) FROM people');
+            $this->fail('Functions should be refused');
         } catch (\AnvilDb\Exception\AnvilDbException $e) {
-            $this->assertStringContainsString('DISTINCT', $e->getMessage());
+            $this->assertStringContainsString('upper', $e->getMessage());
             $this->assertSame(1500, $e->getCode());
         }
     }

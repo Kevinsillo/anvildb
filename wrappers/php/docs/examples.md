@@ -133,6 +133,23 @@ $page1 = $users->orderBy('name')->limit(20)->get();
 $page2 = $users->orderBy('name')->offset(20)->limit(20)->get();
 ```
 
+### Choosing fields, distinct values, first match
+
+```php
+// Only some fields, one of them renamed
+$users->select(['name', ['field' => 'address.city', 'as' => 'city']])->get();
+
+// Each role once
+$roles = $users->select(['role'])->distinct()->orderBy('role')->get();
+
+// One document or none, without reading the rest
+$admin = $users->where('role', '=', 'admin')->first();
+$taken = $users->where('email', '=', $email)->exists();
+
+// Fields that exist, even holding null
+$users->where('phone', 'exists', true)->get();
+```
+
 ### Count
 
 ```php

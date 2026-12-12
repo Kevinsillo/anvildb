@@ -481,6 +481,32 @@ class Collection
     }
 
     /**
+     * Start a query that keeps only some fields in each result.
+     *
+     * @param array<int, string|array{field: string, as: string}> $fields
+     *
+     * @return QueryBuilder Fluent query builder instance
+     *
+     * @see QueryBuilder::select()
+     */
+    public function select(array $fields): QueryBuilder
+    {
+        return (new QueryBuilder($this->driver, $this->name))->select($fields);
+    }
+
+    /**
+     * Start a query that removes repeated rows. Combine it with `select()`.
+     *
+     * @return QueryBuilder Fluent query builder instance
+     *
+     * @see QueryBuilder::distinct()
+     */
+    public function distinct(): QueryBuilder
+    {
+        return (new QueryBuilder($this->driver, $this->name))->distinct();
+    }
+
+    /**
      * Retrieve all documents in the collection.
      *
      * @return array<int, array<string, mixed>> All documents
