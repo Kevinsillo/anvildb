@@ -25,6 +25,7 @@ The goal was to have something fast for scaffolding projects and prototyping ide
 
 - **Rust-powered core** compiled as a native shared library (`.so` / `.dylib` / `.dll`)
 - **Joins** — INNER and LEFT joins across collections via hash join (O(n+m))
+- **Shell** — `anvildb <dir>` opens an interactive SQL shell, like `sqlite3` ([docs](docs/cli.md))
 - **SQL** — `SELECT`, `INSERT`, `UPDATE` and `DELETE` with `?` parameters, for every wrapper ([subset](docs/sql.md))
 - **Multi-process safe** — writes are serialized with a file lock
 - **Write buffering** — optional batched disk writes with configurable threshold and timer
