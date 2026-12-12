@@ -13,12 +13,23 @@ What AnvilDB does and does not do.
 
 ## Limitations
 
-- No transactions: each operation is atomic on its own, but two operations (or two collections) cannot be committed together.
-- No schema migrations or schema versioning.
-- A schema checks types only; there are no required fields.
-- Indexes enforce uniqueness but do not speed up queries: queries scan the collection.
-- Each write rewrites the whole collection file: about 20ms with 10,000 documents, 0.2s with 100,000 and 2s with 1,000,000.
-- Collections are held entirely in memory, about 1 KB per document (1 GB for 1,000,000). There is no hard size limit.
+| Area | Limitation |
+|------|------------|
+| Transactions | None: each operation is atomic on its own, but two operations (or two collections) cannot be committed together |
+| Schema | No migrations or versioning. A schema checks types only; there are no required fields |
+| Indexes | They enforce uniqueness but do not speed up queries: queries scan the collection |
+| Writes | Each write rewrites the whole collection file |
+| Memory | Collections are held entirely in memory, about 1 KB per document. There is no hard size limit |
+
+Cost of a collection by size, measured with compression and no encryption (see [Scale and limits](https://github.com/Kevinsillo/anvildb#scale-and-limits)):
+
+| Documents | Single insert | Filter query | Open and count | Memory |
+|---:|---:|---:|---:|---:|
+| 10,000 | 20ms | 3.6ms | 6ms | — |
+| 100,000 | 212ms | 43ms | 55ms | ~105 MB |
+| 1,000,000 | 2.0s | 510ms | 650ms | ~1 GB |
+
+Bulk operations write the file once: load large amounts with `bulkInsert()`.
 
 ## Collections and documents
 
