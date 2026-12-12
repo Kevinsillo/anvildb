@@ -132,6 +132,8 @@ AnvilDB is built on top of these excellent open-source projects:
 | [log](https://github.com/rust-lang/log) | Logging facade | MIT / Apache-2.0 |
 | [env_logger](https://github.com/rust-cli/env_logger) | Log output to stderr (optional, dev only) | MIT / Apache-2.0 |
 | [getrandom](https://github.com/rust-random/getrandom) | OS-level random number generation | MIT / Apache-2.0 |
+| [sqlparser](https://github.com/apache/datafusion-sqlparser-rs) | SQL parser behind the `sql` command | Apache-2.0 |
+| [rusqlite](https://github.com/rusqlite/rusqlite) / [SQLite](https://www.sqlite.org) | Reference to check the SQL results (tests only) | MIT / Public domain |
 
 ## License
 
