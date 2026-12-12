@@ -39,12 +39,13 @@ class QueryBuilder
      * @param string $operator Comparison operator. Supported values:
      *                         `'='`, `'!='`, `'>'`, `'<'`, `'>='`, `'<='`,
      *                         `'contains'`, `'starts_with'`, `'ends_with'`, `'between'`,
-     *                         `'in'`, `'not_in'`
+     *                         `'in'`, `'not_in'`, `'exists'`
      * @param mixed  $value    Value to compare against. Type depends on operator:
      *                         - Scalar for `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`
      *                         - String for `starts_with`, `ends_with`
      *                         - `[min, max]` array for `between`
      *                         - `array` for `in`, `not_in`
+     *                         - `true` or `false` for `exists`
      *
      * @return self Chainable
      *

@@ -164,6 +164,24 @@ class AnvilDbTest extends TestCase
         $this->assertCount(3, $endsWithA);
     }
 
+    public function testExistsTellsAMissingFieldFromANullOne(): void
+    {
+        $this->db->createCollection('contacts');
+        $contacts = $this->db->collection('contacts');
+        $contacts->insert(['name' => 'Ana', 'phone' => '600']);
+        $contacts->insert(['name' => 'Beto', 'phone' => null]);
+        $contacts->insert(['name' => 'Carla']);
+
+        $has = $contacts->where('phone', 'exists', true)->orderBy('name')->get();
+        $this->assertSame(['Ana', 'Beto'], array_column($has, 'name'));
+
+        $lacks = $contacts->where('phone', 'exists', false)->get();
+        $this->assertSame(['Carla'], array_column($lacks, 'name'));
+
+        $noValue = $contacts->where('phone', '=', null)->orderBy('name')->get();
+        $this->assertSame(['Beto', 'Carla'], array_column($noValue, 'name'));
+    }
+
     public function testSqlSelectsAndWritesWithParameters(): void
     {
         $this->db->createCollection('people');

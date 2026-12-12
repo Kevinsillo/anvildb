@@ -69,7 +69,7 @@ Params ending in `?` are optional.
 
 ## Filters
 
-A filter is `{"field": "age", "op": ">", "value": 18}`; `filter` takes an array of them, all of which must match. Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with` (both take a string), `between` (`[min, max]`), `in`, `not_in` (both take an array). Unknown values are errors.
+A filter is `{"field": "age", "op": ">", "value": 18}`; `filter` takes an array of them, all of which must match. Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with` (both take a string), `between` (`[min, max]`), `in`, `not_in` (both take an array), `exists` (`true` or `false`: the document has the field, even if it holds `null`, or lacks it). Unknown values are errors.
 
 Filters combine into conditions with `{"or": [c1, c2]}`, `{"and": [c1, c2]}` and `{"not": c}`, where each `c` is a filter or another group. An array of conditions means all of them, as before:
 

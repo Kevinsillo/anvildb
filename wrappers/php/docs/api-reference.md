@@ -399,6 +399,7 @@ Adds a filter. Filters added one after another must all match.
 | `starts_with`, `ends_with` | The field starts or ends with the value |
 | `between` | Within `[min, max]`, inclusive |
 | `in`, `not_in` | The field is, or is not, one of the values in the array |
+| `exists` | With `true`, the document has the field (even if it is `null`); with `false`, it does not |
 
 ### `whereBetween`
 

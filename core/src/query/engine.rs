@@ -155,6 +155,8 @@ fn matches_filter(doc: &Value, filter: &Filter) -> bool {
             (None, Value::Array(_)) => true,
             _ => false,
         },
+        // A field holding `null` exists; only a missing key does not.
+        Op::Exists => filter.value.as_bool() == Some(field_val.is_some()),
     }
 }
 
@@ -489,6 +491,37 @@ mod tests {
             compare("city", "=", json!("Quito")),
         ]}]}));
         assert_eq!(ids(&rows), ["1", "3", "4"]);
+    }
+
+    #[test]
+    fn exists_tells_a_missing_field_from_a_null_one() {
+        let docs = vec![
+            json!({"id": "1", "zip": "28001"}),
+            json!({"id": "2", "zip": null}),
+            json!({"id": "3"}),
+            json!({"id": "4", "address": {"zip": "170"}}),
+        ];
+        let run = |filter: Value| {
+            let spec = json!({"collection": "p", "filters": [filter]}).to_string();
+            let rows = execute_query(&docs, &QuerySpec::from_json(&spec).unwrap()).unwrap();
+            rows.iter().map(|row| row["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+
+        assert_eq!(run(compare("zip", "exists", json!(true))), ["1", "2"]);
+        assert_eq!(run(compare("zip", "exists", json!(false))), ["3", "4"]);
+        assert_eq!(run(compare("address.zip", "exists", json!(true))), ["4"]);
+        assert_eq!(run(json!({"not": compare("zip", "exists", json!(true))})), ["3", "4"]);
+        // `= null` cannot tell them apart; `exists` can.
+        assert_eq!(run(compare("zip", "=", json!(null))), ["2", "3", "4"]);
+    }
+
+    #[test]
+    fn exists_needs_a_boolean() {
+        let spec = json!({"collection": "p", "filters": [compare("zip", "exists", json!("yes"))]});
+
+        let error = QuerySpec::from_json(&spec.to_string()).unwrap_err();
+
+        assert!(error.to_string().contains("'exists' needs true or false"), "{error}");
     }
 
     #[test]

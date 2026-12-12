@@ -243,6 +243,8 @@ pub enum Op {
     In,
     #[serde(rename = "not_in")]
     NotIn,
+    #[serde(rename = "exists")]
+    Exists,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
@@ -266,6 +268,7 @@ impl Filter {
             Op::StartsWith | Op::EndsWith if !self.value.is_string() => {
                 "'starts_with' and 'ends_with' need a string"
             }
+            Op::Exists if !self.value.is_boolean() => "'exists' needs true or false",
             _ => return Ok(()),
         };
         Err(DbError::InvalidQuery(format!("Filter on '{}': {}", self.field, problem)))

@@ -48,7 +48,7 @@ Bulk operations write the file once: load large amounts with `bulkInsert()`.
 
 ## Queries
 
-- `where('f', '=', null)` matches documents where `f` is `null` **or** absent. `where('f', '!=', null)` matches those with a value. There is no way to match only one of "absent" and "`null`".
+- `where('f', '=', null)` matches documents where `f` is `null` **or** absent. `where('f', '!=', null)` matches those with a value. To tell them apart use `where('f', 'exists', true)`, which matches documents that have the key even if its value is `null`, or `false` for those that lack it.
 - String comparisons, `contains` included, are case-sensitive.
 - An unknown operator, sort direction, join type or aggregation function throws.
 - Joins match nothing on a `null` or missing field, as in SQL.
