@@ -87,6 +87,10 @@ pub struct QuerySpec {
     pub order_by: Vec<OrderBy>,
     /// Fields to keep in each result. Not combinable with `aggregate` or `group_by`.
     pub select: Option<Vec<SelectField>>,
+    /// Drop repeated rows from the result, keeping the first of each.
+    /// Not combinable with `aggregate` or `group_by`.
+    #[serde(default)]
+    pub distinct: bool,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
     #[serde(default)]
@@ -297,7 +301,17 @@ impl QuerySpec {
         let grouped = spec.group_by.iter().flat_map(|group| &group.aggregations);
         spec.aggregate.iter().chain(grouped).try_for_each(Aggregation::check)?;
         spec.check_select()?;
+        spec.check_distinct()?;
         Ok(spec)
+    }
+
+    fn check_distinct(&self) -> DbResult<()> {
+        if self.distinct && (self.group_by.is_some() || !self.aggregate.is_empty()) {
+            return Err(DbError::InvalidQuery(
+                "distinct cannot be combined with aggregate or group_by".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn check_select(&self) -> DbResult<()> {

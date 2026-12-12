@@ -96,7 +96,7 @@ Filters combine into conditions with `{"or": [c1, c2]}`, `{"and": [c1, c2]}` and
 }
 ```
 
-Only `collection` is required. `order_by` is one key or a list, the first deciding unless it ties; a document lacking the field counts as the largest value. `select` keeps only those fields in each result (a missing one comes out `null`); write `{"field": "u_name", "as": "name"}` to rename one and cannot be combined with `aggregate` or `group_by`. To aggregate, add `"aggregate": [{"function": "sum", "field": "total", "alias": "sum"}]`, or `"group_by": {"fields": ["user_id"], "aggregations": [...]}`. Functions: `sum`, `avg`, `min`, `max`, `count`; all but `count` need a `field`. `order_by`, `offset` and `limit` apply to the groups. Grouping and aggregating accept nested paths too.
+Only `collection` is required. `order_by` is one key or a list, the first deciding unless it ties; a document lacking the field counts as the largest value. `select` keeps only those fields in each result (a missing one comes out `null`); write `{"field": "u_name", "as": "name"}` to rename one and cannot be combined with `aggregate` or `group_by`. `"distinct": true` keeps the first of each repeated row of the result, before `offset` and `limit` (it works with or without `select`, and cannot be combined with `aggregate` or `group_by` either). To aggregate, add `"aggregate": [{"function": "sum", "field": "total", "alias": "sum"}]`, or `"group_by": {"fields": ["user_id"], "aggregations": [...]}`. Functions: `sum`, `avg`, `min`, `max`, `count`; all but `count` need a `field`. `order_by`, `offset` and `limit` apply to the groups. Grouping and aggregating accept nested paths too.
 
 ## anvildb-server
 

@@ -20,7 +20,7 @@ One statement per call; a trailing `;` is fine.
 ## What is supported
 
 ```sql
-SELECT * | col [AS alias], ... | COUNT(*) | SUM(col) | AVG(col) | MIN(col) | MAX(col) [AS alias]
+SELECT [DISTINCT] * | col [AS alias], ... | COUNT(*) | SUM(col) | AVG(col) | MIN(col) | MAX(col) [AS alias]
 FROM collection [alias]
   [JOIN | INNER JOIN | LEFT JOIN collection [alias] ON a.col = b.col] ...
 [WHERE condition]
@@ -51,16 +51,20 @@ Documents have no fixed columns, so a column is a field path:
 - `SELECT *` returns whole documents; with joins, joined fields come with their `<alias>_` prefix.
 - A field a document lacks comes out `null` when selected.
 
+## DISTINCT
+
+`SELECT DISTINCT a, b ...` keeps the first of each repeated pair of values, before `ORDER BY` positions the rows and `LIMIT`/`OFFSET` page them. A missing field counts as `NULL`, so it equals another missing field or a `null`, and `30` equals `30.0`. `ORDER BY` may use a column that is not selected. `DISTINCT ON`, and `DISTINCT` together with `GROUP BY` or aggregates, are refused.
+
 ## Aggregates
 
-- `COUNT(*)` counts rows. `COUNT(col)`, `DISTINCT` and `HAVING` are refused.
+- `COUNT(*)` counts rows. `COUNT(col)`, `COUNT(DISTINCT col)` and `HAVING` are refused.
 - Every plain column of a grouped query must be in `GROUP BY` and every `GROUP BY` column must be selected, without an alias.
 - In a grouped query over a joined table, the column keeps its prefix in the result (`o_status`).
 - `ORDER BY` of an aggregate query takes the aliases of its aggregates and its group columns.
 
 ## Not supported
 
-`DISTINCT`, `HAVING`, `UNION` and other set operations, subqueries, `WITH`, expressions and functions (`age + 1`, `UPPER(name)`), comparing two columns, `RIGHT` and `FULL` joins, joins without `ON a = b`, `*` together with other columns, `ORDER BY` positions and `NULLS FIRST/LAST`, `UPDATE` and `DELETE` without `WHERE`, `INSERT ... SELECT`, and statements that define things (`CREATE`, `DROP`, `ALTER`). Collections and indexes are managed with their own commands.
+`DISTINCT ON`, `HAVING`, `UNION` and other set operations, subqueries, `WITH`, expressions and functions (`age + 1`, `UPPER(name)`), comparing two columns, `RIGHT` and `FULL` joins, joins without `ON a = b`, `*` together with other columns, `ORDER BY` positions and `NULLS FIRST/LAST`, `UPDATE` and `DELETE` without `WHERE`, `INSERT ... SELECT`, and statements that define things (`CREATE`, `DROP`, `ALTER`). Collections and indexes are managed with their own commands.
 
 ## Where it differs from SQL
 

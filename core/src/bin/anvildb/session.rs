@@ -277,7 +277,7 @@ mod tests {
         let mut session = Session::new(&engine, Mode::Json);
 
         for (script, reason) in [
-            ("SELECT DISTINCT name FROM users;", "Unsupported SQL"),
+            ("SELECT UPPER(name) FROM users;", "Unsupported SQL"),
             ("SELECT * FROM nothing;", "not found"),
             (".mode xml", "Unknown mode"),
             (".frobnicate", "Unknown command"),
@@ -290,7 +290,7 @@ mod tests {
         }
 
         let mut seen = 0;
-        assert!(session.run_script("SELECT id FROM users LIMIT 1; SELECT DISTINCT a FROM users; SELECT name FROM users;", |_| seen += 1).is_err());
+        assert!(session.run_script("SELECT id FROM users LIMIT 1; SELECT UPPER(a) FROM users; SELECT name FROM users;", |_| seen += 1).is_err());
         assert_eq!(seen, 1);
     }
 
@@ -300,7 +300,7 @@ mod tests {
         let engine = seeded(&dir);
         let mut session = Session::new(&engine, Mode::Json);
 
-        let error = session.run_script("SELECT DISTINCT a FROM users;", |_| {}).unwrap_err();
+        let error = session.run_script("SELECT UPPER(a) FROM users;", |_| {}).unwrap_err();
 
         assert!(error.ends_with("(code 1500)"), "{error}");
     }

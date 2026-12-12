@@ -91,13 +91,13 @@ fn a_script_on_standard_input_runs_statement_by_statement() {
 #[test]
 fn an_error_stops_the_script_and_fails_the_process() {
     let db = Database::new("error", None);
-    let script = "SELECT name FROM users LIMIT 1;\nSELECT DISTINCT name FROM users;\nSELECT age FROM users;\n";
+    let script = "SELECT name FROM users LIMIT 1;\nSELECT UPPER(name) FROM users;\nSELECT age FROM users;\n";
 
     let output = run(&["--mode", "ndjson", &db.path], Some(script), None);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), "{\"name\":\"Ana\"}\n");
-    assert!(stderr(&output).contains("Error: Invalid query: Unsupported SQL: DISTINCT (code 1500)"), "{}", stderr(&output));
+    assert!(stderr(&output).contains("Error: Invalid query: Unsupported SQL: the function `upper` (code 1500)"), "{}", stderr(&output));
 }
 
 #[test]

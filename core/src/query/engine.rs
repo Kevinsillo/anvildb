@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -19,7 +19,8 @@ pub fn execute_query(docs: &[Value], spec: &QuerySpec) -> DbResult<Vec<Value>> {
 }
 
 /// Turn the matching rows into the result: aggregate or group them, sort and
-/// paginate whatever came out, and keep only the selected fields.
+/// paginate whatever came out, and keep only the selected fields. With
+/// `distinct`, repeated rows go before paginating, as in SQL.
 fn shape_results(rows: Vec<Value>, spec: &QuerySpec) -> Vec<Value> {
     let mut results = match &spec.group_by {
         Some(group_by) => execute_group_by(&rows, group_by),
@@ -28,13 +29,50 @@ fn shape_results(rows: Vec<Value>, spec: &QuerySpec) -> Vec<Value> {
     };
 
     sort_documents(&mut results, &spec.order_by);
+    if spec.distinct {
+        results = dedupe(select_fields(results, spec));
+        paginate(&mut results, spec);
+        return results;
+    }
+    paginate(&mut results, spec);
+    select_fields(results, spec)
+}
+
+fn paginate(results: &mut Vec<Value>, spec: &QuerySpec) {
     results.drain(..spec.offset.unwrap_or(0).min(results.len()));
     if let Some(limit) = spec.limit {
         results.truncate(limit);
     }
+}
+
+fn select_fields(rows: Vec<Value>, spec: &QuerySpec) -> Vec<Value> {
     match &spec.select {
-        Some(fields) => results.iter().map(|doc| project(doc, fields)).collect(),
-        None => results,
+        Some(fields) => rows.iter().map(|doc| project(doc, fields)).collect(),
+        None => rows,
+    }
+}
+
+/// Keep the first of each group of equal rows. A missing field is `null` once
+/// selected, so the two count as equal.
+fn dedupe(rows: Vec<Value>) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    rows.into_iter().filter(|row| seen.insert(row_key(row))).collect()
+}
+
+fn row_key(row: &Value) -> Vec<(String, String)> {
+    match row {
+        Value::Object(fields) => {
+            fields.iter().map(|(name, value)| (name.clone(), distinct_key(value))).collect()
+        }
+        other => vec![(String::new(), distinct_key(other))],
+    }
+}
+
+/// Numbers are equal when their values are (`30` and `30.0`), as in `values_equal`.
+fn distinct_key(value: &Value) -> String {
+    match value {
+        Value::Number(number) => format!("n:{:?}", number.as_f64()),
+        other => value_to_hash_key(other),
     }
 }
 
@@ -513,6 +551,66 @@ mod tests {
         assert_eq!(run(json!({"not": compare("zip", "exists", json!(true))})), ["3", "4"]);
         // `= null` cannot tell them apart; `exists` can.
         assert_eq!(run(compare("zip", "=", json!(null))), ["2", "3", "4"]);
+    }
+
+    #[test]
+    fn distinct_keeps_the_first_of_each_repeated_row() {
+        let rows = run(json!({"collection": "p", "select": ["age"], "distinct": true}));
+        assert_eq!(rows, [json!({"age": 30}), json!({"age": 25}), json!({"age": 41})]);
+
+        let rows = run(json!({"collection": "p", "select": ["age", "city"], "distinct": true}));
+        // Ana and Anabel share age and city: only a row differing in any selected field is kept.
+        assert_eq!(rows, [
+            json!({"age": 30, "city": "Madrid"}),
+            json!({"age": 25, "city": "Lima"}),
+            json!({"age": 41, "city": "Quito"}),
+        ]);
+    }
+
+    #[test]
+    fn distinct_sorts_by_fields_it_does_not_select_and_pages_afterwards() {
+        let rows = run(json!({"collection": "p", "select": ["age"], "distinct": true,
+                              "order_by": {"field": "name", "dir": "desc"}}));
+        assert_eq!(rows, [json!({"age": 41}), json!({"age": 25}), json!({"age": 30})]);
+
+        let rows = run(json!({"collection": "p", "select": ["age"], "distinct": true,
+                              "order_by": {"field": "age"}, "limit": 2, "offset": 1}));
+        assert_eq!(rows, [json!({"age": 30}), json!({"age": 41})]);
+    }
+
+    #[test]
+    fn distinct_treats_a_missing_field_as_null() {
+        let rows = run(json!({"collection": "p", "select": ["address.zip"], "distinct": true}));
+
+        assert_eq!(rows, [json!({"address.zip": "28001"}), json!({"address.zip": null}), json!({"address.zip": "170"})]);
+    }
+
+    #[test]
+    fn distinct_without_select_compares_whole_documents() {
+        let docs = vec![json!({"a": 1}), json!({"a": 1}), json!({"b": 1})];
+        let spec = QuerySpec::from_json(r#"{"collection":"p","distinct":true}"#).unwrap();
+
+        assert_eq!(execute_query(&docs, &spec).unwrap(), [json!({"a": 1}), json!({"b": 1})]);
+    }
+
+    #[test]
+    fn distinct_counts_an_integer_and_the_same_float_as_one_value() {
+        let docs = vec![json!({"a": 30}), json!({"a": 30.0}), json!({"a": "30"})];
+        let spec = QuerySpec::from_json(r#"{"collection":"p","select":["a"],"distinct":true}"#).unwrap();
+
+        assert_eq!(execute_query(&docs, &spec).unwrap(), [json!({"a": 30}), json!({"a": "30"})]);
+    }
+
+    #[test]
+    fn distinct_cannot_be_grouped_or_aggregated() {
+        for extra in [json!({"aggregate": [{"function": "count"}]}), json!({"group_by": {"fields": ["age"]}})] {
+            let mut spec = json!({"collection": "p", "distinct": true});
+            spec.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+
+            let error = QuerySpec::from_json(&spec.to_string()).unwrap_err();
+
+            assert!(error.to_string().contains("distinct cannot be combined"), "{error}");
+        }
     }
 
     #[test]

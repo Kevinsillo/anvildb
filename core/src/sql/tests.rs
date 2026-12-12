@@ -79,6 +79,29 @@ fn a_select_becomes_a_query_spec() {
 }
 
 #[test]
+fn distinct_is_passed_to_the_engine() {
+    let spec = query_spec("SELECT DISTINCT role FROM users ORDER BY role LIMIT 2", &[]);
+
+    assert_eq!(spec["distinct"], true);
+    assert_eq!(spec["select"], json!(["role"]));
+    assert_eq!(spec["limit"], 2);
+    assert!(query_spec("SELECT ALL role FROM users", &[]).get("distinct").is_none());
+    assert_eq!(query_spec("SELECT DISTINCT * FROM users", &[])["distinct"], true);
+}
+
+#[test]
+fn distinct_removes_repeated_rows_before_paging() {
+    let dir = TempDir::new();
+    let engine = engine(&dir);
+
+    let roles = execute(&engine, "SELECT DISTINCT role FROM users ORDER BY role", &[]).unwrap();
+    assert_eq!(roles, json!([{"role": "admin"}, {"role": "user"}]));
+
+    let second = execute(&engine, "SELECT DISTINCT role FROM users ORDER BY role LIMIT 1 OFFSET 1", &[]).unwrap();
+    assert_eq!(second, json!([{"role": "user"}]));
+}
+
+#[test]
 fn select_star_returns_whole_documents() {
     assert_eq!(query_spec("SELECT * FROM users", &[]), json!({"collection": "users"}));
 }
@@ -241,7 +264,9 @@ fn unsupported_statements_and_clauses_are_refused() {
         ("CREATE TABLE t (a INT)", "statements other than"),
         ("DROP TABLE users", "statements other than"),
         ("SELECT 1; SELECT 2", "more than one statement"),
-        ("SELECT DISTINCT role FROM users", "DISTINCT"),
+        ("SELECT DISTINCT ON (role) role FROM users", "DISTINCT ON"),
+        ("SELECT DISTINCT COUNT(*) FROM users", "DISTINCT together with"),
+        ("SELECT DISTINCT role, COUNT(*) FROM users GROUP BY role", "DISTINCT together with"),
         ("SELECT role FROM users GROUP BY role HAVING COUNT(*) > 1", "HAVING"),
         ("SELECT * FROM users UNION SELECT * FROM users", "set operations"),
         ("WITH a AS (SELECT 1) SELECT * FROM users", "WITH"),
@@ -381,7 +406,7 @@ fn sql_errors_carry_the_query_error_code() {
     let dir = TempDir::new();
     let engine = engine(&dir);
 
-    let response = protocol::handle(&engine, r#"{"cmd":"sql","params":{"query":"SELECT DISTINCT a FROM users"}}"#);
+    let response = protocol::handle(&engine, r#"{"cmd":"sql","params":{"query":"SELECT upper(name) FROM users"}}"#);
     let response: Value = serde_json::from_str(&response).unwrap();
     assert_eq!(response["ok"], false);
     assert_eq!(response["error_code"], 1500);

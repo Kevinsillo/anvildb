@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 use sqlparser::ast::{
-    BinaryOperator, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr,
+    BinaryOperator, Distinct, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr,
     Join, JoinConstraint, JoinOperator, LimitClause, ObjectName, ObjectNamePart, OrderByKind,
     OrderBySort, Query, Select, SelectItem, SetExpr, Statement, TableFactor,
 };
@@ -23,7 +23,7 @@ pub fn plan(query: &Query, binder: &Binder) -> DbResult<Plan> {
     let SetExpr::Select(select) = &*query.body else {
         return Err(unsupported("set operations, VALUES and subqueries"));
     };
-    check_select(select)?;
+    let distinct = check_select(select)?;
 
     let [from] = select.from.as_slice() else {
         return Err(unsupported("FROM must name exactly one table (join with JOIN)"));
@@ -52,6 +52,12 @@ pub fn plan(query: &Query, binder: &Binder) -> DbResult<Plan> {
         spec.insert("filters".into(), json!([expr::condition(filter, &scope, binder)?]));
     }
     output(&items, group, &mut spec)?;
+    if distinct {
+        if spec.contains_key("aggregate") || spec.contains_key("group_by") {
+            return Err(unsupported("DISTINCT together with GROUP BY or aggregates"));
+        }
+        spec.insert("distinct".into(), true.into());
+    }
     if let Some(order) = order_by(query, &items, &scope)? {
         spec.insert("order_by".into(), order);
     }
@@ -72,10 +78,13 @@ fn check_query(query: &Query) -> DbResult<()> {
     ensure_plain(&probe, &plain, "FETCH, FOR UPDATE, SETTINGS, FORMAT or pipe operators")
 }
 
-fn check_select(select: &Select) -> DbResult<()> {
-    if select.distinct.is_some() {
-        return Err(unsupported("DISTINCT"));
-    }
+/// Refuse what the translator does not read. Returns whether the query is `DISTINCT`.
+fn check_select(select: &Select) -> DbResult<bool> {
+    let distinct = match &select.distinct {
+        None | Some(Distinct::All) => false,
+        Some(Distinct::Distinct) => true,
+        Some(Distinct::On(_)) => return Err(unsupported("DISTINCT ON")),
+    };
     if select.having.is_some() {
         return Err(unsupported("HAVING"));
     }
@@ -90,7 +99,9 @@ fn check_select(select: &Select) -> DbResult<()> {
     probe.from = plain.from.clone();
     probe.selection = None;
     probe.group_by = plain.group_by.clone();
-    ensure_plain(&probe, &plain, "clauses such as TOP, INTO, QUALIFY or window definitions")
+    probe.distinct = None;
+    ensure_plain(&probe, &plain, "clauses such as TOP, INTO, QUALIFY or window definitions")?;
+    Ok(distinct)
 }
 
 /// The collection a table reference names and the name its columns are qualified with.
