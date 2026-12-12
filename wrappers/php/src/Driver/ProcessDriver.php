@@ -150,6 +150,10 @@ class ProcessDriver extends AbstractDriver
         if ($envPath !== false && is_executable($envPath)) {
             return $envPath;
         }
+        // An explicit path that exists but cannot run is a configuration mistake: do not search elsewhere
+        if ($envPath !== false && is_file($envPath)) {
+            throw self::notExecutable([$envPath]);
+        }
 
         $wrapperDir = dirname(__DIR__, 2);       // wrappers/php/
         $monorepoRoot = dirname($wrapperDir, 2); // project root
@@ -157,15 +161,24 @@ class ProcessDriver extends AbstractDriver
         $ext = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
         $binName = "anvildb-server{$ext}";
 
+        // Candidates that exist but lack the execute permission, to explain a failed search
+        $notExecutable = [];
+
         // 2. Monorepo dev: target/release or target/debug
         $releasebin = $monorepoRoot . "/target/release/{$binName}";
         if (is_executable($releasebin)) {
             return $releasebin;
         }
+        if (is_file($releasebin)) {
+            $notExecutable[] = $releasebin;
+        }
 
         $debugBin = $monorepoRoot . "/target/debug/{$binName}";
         if (is_executable($debugBin)) {
             return $debugBin;
+        }
+        if (is_file($debugBin)) {
+            $notExecutable[] = $debugBin;
         }
 
         // 3. Distributed wrapper: lib/<platform>/
@@ -185,6 +198,13 @@ class ProcessDriver extends AbstractDriver
         if (is_executable($distBin)) {
             return $distBin;
         }
+        if (is_file($distBin)) {
+            $notExecutable[] = $distBin;
+        }
+
+        if ($notExecutable !== []) {
+            throw self::notExecutable($notExecutable);
+        }
 
         throw new ProcessException(
             "anvildb-server binary not found. Searched:\n" .
@@ -193,5 +213,19 @@ class ProcessDriver extends AbstractDriver
             "  - {$debugBin}\n" .
             "  - {$distBin}"
         );
+    }
+
+    /**
+     * @param string[] $paths Server binaries that exist without the execute permission
+     */
+    private static function notExecutable(array $paths): ProcessException
+    {
+        $message = "anvildb-server found but it is not executable:\n  - " . implode("\n  - ", $paths);
+
+        if (PHP_OS_FAMILY !== 'Windows') {
+            $message .= "\nRun: chmod +x " . implode(' ', array_map('escapeshellarg', $paths));
+        }
+
+        return new ProcessException($message);
     }
 }

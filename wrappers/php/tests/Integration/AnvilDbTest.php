@@ -499,6 +499,27 @@ class AnvilDbTest extends TestCase
         $this->assertSame(getenv('ANVILDB_DRIVER') ?: 'ffi', $db->getDriverName());
     }
 
+    public function testProcessDriverExplainsAServerBinaryWithoutPermission(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Execute permission works differently on Windows');
+        }
+
+        $binary = tempnam(sys_get_temp_dir(), 'anvildb_bin_');
+        chmod($binary, 0644);
+        $previous = getenv('ANVILDB_BIN_PATH');
+        putenv("ANVILDB_BIN_PATH={$binary}");
+
+        try {
+            $this->expectException(\AnvilDb\Exception\ProcessException::class);
+            $this->expectExceptionMessage('chmod +x');
+            (new \AnvilDb\Driver\ProcessDriver())->open($this->freshDir(), null);
+        } finally {
+            putenv($previous === false ? 'ANVILDB_BIN_PATH' : "ANVILDB_BIN_PATH={$previous}");
+            unlink($binary);
+        }
+    }
+
     public function testCsvKeepsTextThatLooksNumeric(): void
     {
         $dir = $this->freshDir();
