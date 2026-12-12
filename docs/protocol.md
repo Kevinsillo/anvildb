@@ -48,6 +48,7 @@ Params ending in `?` are optional.
 | `delete_where` | `collection`, `filter` | number of documents deleted |
 | `query` | `spec` | array of results |
 | `count` | `collection`, `filter?` | number |
+| `sql` | `query`, `params?` (array for the `?`) | rows, or `{"affected", "ids"?}`; see [SQL](sql.md) |
 | `create_index` | `collection`, `field`, `index_type?` (`hash`, `unique`, `range`) | `null` |
 | `drop_index` | `collection`, `field` | `null` |
 | `set_schema` | `collection`, `schema` | `null` |
@@ -94,7 +95,7 @@ Filters combine into conditions with `{"or": [c1, c2]}`, `{"and": [c1, c2]}` and
 }
 ```
 
-Only `collection` is required. `order_by` is one key or a list, the first deciding unless it ties; a document lacking the field counts as the largest value. `select` keeps only those fields in each result (a missing one comes out `null`) and cannot be combined with `aggregate` or `group_by`. To aggregate, add `"aggregate": [{"function": "sum", "field": "total", "alias": "sum"}]`, or `"group_by": {"fields": ["user_id"], "aggregations": [...]}`. Functions: `sum`, `avg`, `min`, `max`, `count`; all but `count` need a `field`. `order_by`, `offset` and `limit` apply to the groups. Grouping and aggregating accept nested paths too.
+Only `collection` is required. `order_by` is one key or a list, the first deciding unless it ties; a document lacking the field counts as the largest value. `select` keeps only those fields in each result (a missing one comes out `null`); write `{"field": "u_name", "as": "name"}` to rename one and cannot be combined with `aggregate` or `group_by`. To aggregate, add `"aggregate": [{"function": "sum", "field": "total", "alias": "sum"}]`, or `"group_by": {"fields": ["user_id"], "aggregations": [...]}`. Functions: `sum`, `avg`, `min`, `max`, `count`; all but `count` need a `field`. `order_by`, `offset` and `limit` apply to the groups. Grouping and aggregating accept nested paths too.
 
 ## anvildb-server
 

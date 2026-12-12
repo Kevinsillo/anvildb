@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::error::{DbError, DbResult};
 use crate::query::builder::{
     AggregateFunction, Aggregation, Condition, Filter, GroupBy, JoinClause, JoinType, Op, OrderBy,
-    QuerySpec, SortDirection,
+    QuerySpec, SelectField, SortDirection,
 };
 
 /// Execute a query against a set of documents.
@@ -39,10 +39,13 @@ fn shape_results(rows: Vec<Value>, spec: &QuerySpec) -> Vec<Value> {
 }
 
 /// Keep only `fields` of a document. A field the document lacks comes out `null`.
-fn project(doc: &Value, fields: &[String]) -> Value {
+fn project(doc: &Value, fields: &[SelectField]) -> Value {
     let kept = fields
         .iter()
-        .map(|field| (field.clone(), field_value(doc, field).cloned().unwrap_or(Value::Null)))
+        .map(|field| {
+            let value = field_value(doc, field.path()).cloned().unwrap_or(Value::Null);
+            (field.name().to_string(), value)
+        })
         .collect();
     Value::Object(kept)
 }
@@ -528,6 +531,13 @@ mod tests {
                 json!({"name": "Anabel", "address.zip": null}),
             ]
         );
+    }
+
+    #[test]
+    fn select_can_rename_fields() {
+        let rows = run(json!({"collection": "p", "select": ["id", {"field": "address.city", "as": "town"}], "limit": 2}));
+
+        assert_eq!(rows, [json!({"id": "1", "town": "Madrid"}), json!({"id": "2", "town": "Lima"})]);
     }
 
     #[test]

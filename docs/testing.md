@@ -10,6 +10,7 @@ The project has three test suites:
 |-------|----------|------|----------|
 | Rust unit tests | Rust | `cargo test` | `mod tests` at the end of each file in `core/src/` |
 | Rust integration tests | Rust | `cargo test` | `core/tests/integration_test.rs` |
+| SQL against SQLite | Rust | `cargo test --test sql_oracle` | `core/tests/sql_oracle.rs` |
 | PHP integration tests | PHP | PHPUnit | `wrappers/php/tests/Integration/AnvilDbTest.php` |
 
 ## Running Tests
@@ -83,6 +84,8 @@ MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test --lib
 ## Writing New Tests
 
 ### Rust
+
+`core/tests/sql_oracle.rs` loads the same data into AnvilDB and SQLite and checks that the same statements give the same rows. A new SQL feature that behaves like SQL goes in its list of statements; one that differs goes in the pinned differences at the bottom, and in [sql.md](sql.md).
 
 Add unit tests to the `mod tests` of the file you change. Tests of the public engine API go in `core/tests/integration_test.rs`.
 

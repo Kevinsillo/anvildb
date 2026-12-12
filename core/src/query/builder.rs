@@ -86,7 +86,7 @@ pub struct QuerySpec {
     #[serde(default, deserialize_with = "order_by_list")]
     pub order_by: Vec<OrderBy>,
     /// Fields to keep in each result. Not combinable with `aggregate` or `group_by`.
-    pub select: Option<Vec<String>>,
+    pub select: Option<Vec<SelectField>>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
     #[serde(default)]
@@ -173,6 +173,40 @@ fn order_by_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Order
     keys.into_iter()
         .map(|key| serde_json::from_value(key).map_err(de::Error::custom))
         .collect()
+}
+
+/// A field kept by `select`: its path, or `{"field": path, "as": name}` to
+/// rename it in the result.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum SelectField {
+    Path(String),
+    Renamed(RenamedField),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenamedField {
+    pub field: String,
+    #[serde(rename = "as")]
+    pub name: String,
+}
+
+impl SelectField {
+    pub fn path(&self) -> &str {
+        match self {
+            SelectField::Path(path) => path,
+            SelectField::Renamed(renamed) => &renamed.field,
+        }
+    }
+
+    /// Key under which the field comes out in a result.
+    pub fn name(&self) -> &str {
+        match self {
+            SelectField::Path(path) => path,
+            SelectField::Renamed(renamed) => &renamed.name,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -376,6 +410,9 @@ mod tests {
     #[test]
     fn select_cannot_be_empty_or_mix_with_aggregates() {
         assert!(QuerySpec::from_json(r#"{"collection":"c","select":["a","b.c"]}"#).is_ok());
+        assert!(QuerySpec::from_json(r#"{"collection":"c","select":[{"field":"a","as":"x"}]}"#).is_ok());
+        assert!(QuerySpec::from_json(r#"{"collection":"c","select":[{"field":"a"}]}"#).is_err());
+        assert!(QuerySpec::from_json(r#"{"collection":"c","select":[{"field":"a","as":"x","more":1}]}"#).is_err());
         for query in [
             r#"{"collection":"c","select":[]}"#,
             r#"{"collection":"c","select":["a"],"aggregate":[{"function":"count"}]}"#,

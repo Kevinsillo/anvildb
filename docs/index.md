@@ -8,6 +8,7 @@
 
 - [Architecture](architecture.md) — Driver system (FFI + Process), storage, write buffer, compression, encryption, joins, indexes
 - [Protocol Reference](protocol.md) — The JSON commands, their params and responses
+- [SQL](sql.md) — The subset of SQL the `sql` command understands, and where it differs from SQL
 - [C API Reference](c-api.md) — The five `extern "C"` functions that carry them
 - [Error Codes](error-codes.md) — Numeric error codes and warning system
 

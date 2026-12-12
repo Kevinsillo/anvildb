@@ -146,6 +146,23 @@ $activeCount = $users->where('role', '=', 'admin')->count();
 $everyone = $users->all();
 ```
 
+## SQL
+
+`sql()` takes one `SELECT`, `INSERT`, `UPDATE` or `DELETE`. Pass values as `?` parameters, never inside the text. See the [supported subset](https://github.com/kevinsillo/anvildb/blob/main/docs/sql.md).
+
+```php
+$rows = $db->sql(
+    'SELECT u.name, o.total FROM users u JOIN orders o ON o.user_id = u.id WHERE o.total > ? ORDER BY o.total DESC LIMIT 5',
+    [100]
+);
+
+$db->sql('INSERT INTO users (name, age) VALUES (?, ?), (?, ?)', ['Ana', 30, 'Beto', 25]);
+$db->sql('UPDATE users SET active = ? WHERE age < ?', [false, 18]); // ['affected' => n]
+$db->sql('DELETE FROM users WHERE id = ?', [$id]);
+
+$stats = $db->sql('SELECT role, COUNT(*) AS n, AVG(age) AS mean FROM users GROUP BY role');
+```
+
 ## Joins
 
 ### Inner join

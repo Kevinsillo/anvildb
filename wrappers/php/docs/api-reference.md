@@ -61,6 +61,14 @@ Drops a collection and deletes its data file.
 
 Returns an array of collection names.
 
+### `sql(string $query, array $params = []): array`
+
+Runs one SQL statement of the [supported subset](https://github.com/kevinsillo/anvildb/blob/main/docs/sql.md). `?` placeholders take `$params` in order. `SELECT` returns the rows; `INSERT` returns `['affected' => n, 'ids' => [...]]`; `UPDATE` and `DELETE` return `['affected' => n]` and need a `WHERE`. Throws with the reason if the statement is invalid or uses something outside the subset.
+
+```php
+$rows = $db->sql('SELECT name, age FROM users WHERE age >= ? ORDER BY name', [18]);
+```
+
 ### `encrypt(string $key): void`
 
 Encrypts an unencrypted database. Rewrites all collection files with AES-256-GCM. `$key` is a 64-character hex string (32 bytes).

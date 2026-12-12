@@ -164,6 +164,38 @@ class AnvilDbTest extends TestCase
         $this->assertCount(3, $endsWithA);
     }
 
+    public function testSqlSelectsAndWritesWithParameters(): void
+    {
+        $this->db->createCollection('people');
+        $people = $this->db->collection('people');
+        $people->insert(['id' => 'p1', 'name' => 'Ana', 'age' => 30]);
+        $people->insert(['id' => 'p2', 'name' => 'Beto', 'age' => 25]);
+
+        $rows = $this->db->sql('SELECT name FROM people WHERE age >= ? ORDER BY name', [26]);
+        $this->assertSame([['name' => 'Ana']], $rows);
+
+        $inserted = $this->db->sql('INSERT INTO people (id, name, age) VALUES (?, ?, ?)', ['p3', "O'Brien", 41]);
+        $this->assertSame(['affected' => 1, 'ids' => ['p3']], $inserted);
+        $this->assertSame([['name' => "O'Brien"]], $this->db->sql('SELECT name FROM people WHERE id = ?', ['p3']));
+
+        $this->assertSame(['affected' => 2], $this->db->sql('UPDATE people SET age = 0 WHERE age > ? OR name = ?', [40, 'Beto']));
+        $this->assertSame(['affected' => 1], $this->db->sql('DELETE FROM people WHERE id = ?', ['p3']));
+        $this->assertSame([['n' => 2]], $this->db->sql('SELECT COUNT(*) AS n FROM people'));
+    }
+
+    public function testSqlRefusesWhatItDoesNotSupport(): void
+    {
+        $this->db->createCollection('people');
+
+        try {
+            $this->db->sql('SELECT DISTINCT name FROM people');
+            $this->fail('DISTINCT should be refused');
+        } catch (\AnvilDb\Exception\AnvilDbException $e) {
+            $this->assertStringContainsString('DISTINCT', $e->getMessage());
+            $this->assertSame(1500, $e->getCode());
+        }
+    }
+
     public function testWhereEqualsFilter(): void
     {
         $this->db->createCollection('products');

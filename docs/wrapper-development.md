@@ -33,6 +33,7 @@ Every wrapper MUST expose:
 - [ ] Insert / find / update / patch / upsert / delete / bulk insert
 - [ ] Bulk mutations (update_where / delete_where)
 - [ ] Query with filters, sorting, limit, offset
+- [ ] SQL (`sql` command with `?` parameters), if the language has a natural place for it
 - [ ] Joins (inner, left)
 - [ ] Count (with optional filter)
 - [ ] Index create / drop

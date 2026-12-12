@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 
 use crate::engine::Engine;
 use crate::error::{DbError, DbResult};
+use crate::sql;
 
 /// Raised only by changes that break existing wrappers.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -219,6 +220,14 @@ struct Count<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Sql {
+    query: String,
+    #[serde(default)]
+    params: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateIndex {
     collection: String,
     field: String,
@@ -330,6 +339,11 @@ pub fn execute(engine: &Engine, request: &Request) -> DbResult<Value> {
             let p: Count = request.params()?;
             let filter = p.filter.map_or("", RawValue::get);
             engine.count(&p.collection, filter).map(Value::from)
+        }
+
+        "sql" => {
+            let p: Sql = request.params()?;
+            sql::execute(engine, &p.query, &p.params)
         }
 
         "create_index" => {

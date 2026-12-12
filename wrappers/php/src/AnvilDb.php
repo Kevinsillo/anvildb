@@ -237,6 +237,33 @@ class AnvilDb
     }
 
     /**
+     * Run one SQL statement: a subset of SQL, translated to the engine's own queries.
+     *
+     * `?` placeholders take `$params` in order; use them instead of building the text
+     * with values. `SELECT` returns the rows, `INSERT` returns `['affected' => n, 'ids' => [...]]`
+     * and `UPDATE` and `DELETE` return `['affected' => n]`. `UPDATE` and `DELETE` need a `WHERE`.
+     * What the subset leaves out throws, with the reason.
+     *
+     * @param string       $query  One SELECT, INSERT, UPDATE or DELETE statement
+     * @param array<mixed> $params Values for the `?` placeholders, in order
+     *
+     * @return array<mixed> Rows, or the outcome of a write
+     *
+     * @throws AnvilDbException If the statement is not valid or not supported, or the database is closed
+     *
+     * ```php
+     * $adults = $db->sql('SELECT name, age FROM users WHERE age >= ? ORDER BY name', [18]);
+     * $db->sql('UPDATE users SET active = ? WHERE id = ?', [false, 'u1']);
+     * ```
+     */
+    public function sql(string $query, array $params = []): array
+    {
+        $this->ensureOpen();
+
+        return $this->driver->call('sql', ['query' => $query, 'params' => array_values($params)]);
+    }
+
+    /**
      * Encrypt an unencrypted database with AES-256-GCM at-rest encryption.
      *
      * Rewrites all collection and index files encrypted. After calling this,

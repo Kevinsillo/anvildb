@@ -70,6 +70,9 @@ $admins = $users->where('role', '=', 'admin')
     ->limit(10)
     ->get();
 
+// The same in SQL, with `?` parameters
+$admins = $db->sql('SELECT * FROM users WHERE role = ? AND age > ? ORDER BY name LIMIT 10', ['admin', 25]);
+
 // Insert or update by key
 $users->upsert(['email' => 'ana@example.com'], ['name' => 'Ana']);
 

@@ -7,6 +7,7 @@ pub mod ffi;
 mod index;
 pub mod protocol;
 mod query;
+mod sql;
 mod storage;
 mod store;
 mod validation;
