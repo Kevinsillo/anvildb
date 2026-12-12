@@ -67,7 +67,18 @@ Params ending in `?` are optional.
 
 ## Filters
 
-A filter is `{"field": "age", "op": ">", "value": 18}`; `filter` takes an array of them, all of which must match. Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `between` (`[min, max]`), `in`, `not_in` (both take an array). Unknown values are errors.
+A filter is `{"field": "age", "op": ">", "value": 18}`; `filter` takes an array of them, all of which must match. Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with` (both take a string), `between` (`[min, max]`), `in`, `not_in` (both take an array). Unknown values are errors.
+
+Filters combine into conditions with `{"or": [c1, c2]}`, `{"and": [c1, c2]}` and `{"not": c}`, where each `c` is a filter or another group. An array of conditions means all of them, as before:
+
+```json
+[{"field": "status", "op": "=", "value": "open"},
+ {"or": [{"field": "age", "op": ">", "value": 60}, {"not": {"field": "city", "op": "=", "value": "Madrid"}}]}]
+```
+
+- `field` may be a path into nested objects, `"address.city"`. A key literally named `address.city` takes precedence.
+- Conditions are two-valued: `not` also keeps documents that lack the field.
+- `= null` matches `null` and absent fields, `!= null` the rest: that is how to test for `NULL`.
 
 ## Query spec
 
@@ -76,13 +87,14 @@ A filter is `{"field": "age", "op": ">", "value": 18}`; `filter` takes an array 
   "collection": "orders",
   "joins": [{"collection": "users", "join_type": "left", "left_field": "user_id", "right_field": "id", "prefix": "u_"}],
   "filters": [{"field": "total", "op": ">", "value": 10}],
-  "order_by": {"field": "total", "dir": "desc"},
+  "order_by": [{"field": "total", "dir": "desc"}, {"field": "id"}],
+  "select": ["id", "total", "u_name"],
   "limit": 20,
   "offset": 0
 }
 ```
 
-Only `collection` is required. To aggregate, add `"aggregate": [{"function": "sum", "field": "total", "alias": "sum"}]`, or `"group_by": {"fields": ["user_id"], "aggregations": [...]}`. Functions: `sum`, `avg`, `min`, `max`, `count`; all but `count` need a `field`. `order_by`, `offset` and `limit` apply to the groups.
+Only `collection` is required. `order_by` is one key or a list, the first deciding unless it ties; a document lacking the field counts as the largest value. `select` keeps only those fields in each result (a missing one comes out `null`) and cannot be combined with `aggregate` or `group_by`. To aggregate, add `"aggregate": [{"function": "sum", "field": "total", "alias": "sum"}]`, or `"group_by": {"fields": ["user_id"], "aggregations": [...]}`. Functions: `sum`, `avg`, `min`, `max`, `count`; all but `count` need a `field`. `order_by`, `offset` and `limit` apply to the groups. Grouping and aggregating accept nested paths too.
 
 ## anvildb-server
 

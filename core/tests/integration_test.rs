@@ -1489,3 +1489,41 @@ fn test_update_where_with_schema_validation() {
 
     cleanup(&path);
 }
+
+// ---------------------------------------------------------------------------
+// Conditions, projection and nested fields
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_query_with_or_select_and_nested_field() {
+    let path = temp_dir("or_select_nested");
+    let engine = Engine::open(&path, None).unwrap();
+    engine.create_collection("people").unwrap();
+    engine.bulk_insert("people", r#"[
+        {"id":"1","name":"Ana","age":30,"address":{"city":"Madrid"}},
+        {"id":"2","name":"Beto","age":25,"address":{"city":"Lima"}},
+        {"id":"3","name":"Carla","age":41,"address":{"city":"Quito"}}
+    ]"#).unwrap();
+
+    let rows = engine.query(r#"{
+        "collection":"people",
+        "filters":[{"or":[
+            {"field":"address.city","op":"=","value":"Lima"},
+            {"field":"age","op":">","value":40}
+        ]}],
+        "select":["name","address.city"],
+        "order_by":[{"field":"age","dir":"desc"}]
+    }"#).unwrap();
+
+    let expected: Vec<Value> = vec![
+        serde_json::json!({"name":"Carla","address.city":"Quito"}),
+        serde_json::json!({"name":"Beto","address.city":"Lima"}),
+    ];
+    assert_eq!(rows, expected);
+
+    // The filter shapes accepted before conditions existed keep working
+    let old_shape = engine.query(r#"{"collection":"people","filters":[{"field":"age","op":">=","value":30}]}"#).unwrap();
+    assert_eq!(old_shape.len(), 2);
+
+    cleanup(&path);
+}

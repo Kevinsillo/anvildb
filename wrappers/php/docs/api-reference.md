@@ -215,7 +215,7 @@ Shorthand for `join()` with `$type = 'left'`. Unmatched left rows are included w
 
 ### `where(string $field, string $operator, mixed $value): self`
 
-Adds a filter. Chainable. Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `between`, `in`, `not_in`.
+Adds a filter. Chainable. Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with`, `between`, `in`, `not_in`.
 
 ### `whereBetween(string $field, mixed $min, mixed $max): self`
 

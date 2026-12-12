@@ -513,6 +513,10 @@ mod tests {
             json!({"joins": [join]}),
             json!({"aggregate": [{"function": "total", "field": "a"}]}),
             json!({"aggregate": [{"function": "sum"}]}),
+            json!({"filters": [{"or": []}]}),
+            json!({"filters": [{"not": {"field": "a", "op": "in", "value": 1}}]}),
+            json!({"select": []}),
+            json!({"select": ["a"], "aggregate": [{"function": "count"}]}),
         ] {
             let mut spec = spec;
             spec["collection"] = "c".into();
@@ -521,6 +525,8 @@ mod tests {
         }
         // A typo must not turn a bulk delete into a silent no-op either
         let request = r#"{"cmd":"delete_where","params":{"collection":"c","filter":[{"field":"a","op":"eq","value":1}]}}"#;
+        assert_eq!(error_code(&db, request), 1500);
+        let request = r#"{"cmd":"delete_where","params":{"collection":"c","filter":{"or":[{"field":"a","op":"eq","value":1}]}}}"#;
         assert_eq!(error_code(&db, request), 1500);
     }
 

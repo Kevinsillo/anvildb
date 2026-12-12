@@ -4,22 +4,22 @@ use serde_json::Value;
 
 use crate::error::{DbError, DbResult};
 use crate::query::builder::{
-    AggregateFunction, Aggregation, Filter, GroupBy, JoinClause, JoinType, Op, OrderBy, QuerySpec,
-    SortDirection,
+    AggregateFunction, Aggregation, Condition, Filter, GroupBy, JoinClause, JoinType, Op, OrderBy,
+    QuerySpec, SortDirection,
 };
 
 /// Execute a query against a set of documents.
 pub fn execute_query(docs: &[Value], spec: &QuerySpec) -> DbResult<Vec<Value>> {
     let matching = docs
         .iter()
-        .filter(|doc| matches_filters(doc, &spec.filters))
+        .filter(|doc| matches_conditions(doc, &spec.filters))
         .cloned()
         .collect();
     Ok(shape_results(matching, spec))
 }
 
-/// Turn the matching rows into the result: aggregate or group them, then sort
-/// and paginate whatever came out.
+/// Turn the matching rows into the result: aggregate or group them, sort and
+/// paginate whatever came out, and keep only the selected fields.
 fn shape_results(rows: Vec<Value>, spec: &QuerySpec) -> Vec<Value> {
     let mut results = match &spec.group_by {
         Some(group_by) => execute_group_by(&rows, group_by),
@@ -27,31 +27,63 @@ fn shape_results(rows: Vec<Value>, spec: &QuerySpec) -> Vec<Value> {
         None => rows,
     };
 
-    if let Some(order_by) = &spec.order_by {
-        sort_documents(&mut results, order_by);
-    }
+    sort_documents(&mut results, &spec.order_by);
     results.drain(..spec.offset.unwrap_or(0).min(results.len()));
     if let Some(limit) = spec.limit {
         results.truncate(limit);
     }
-    results
+    match &spec.select {
+        Some(fields) => results.iter().map(|doc| project(doc, fields)).collect(),
+        None => results,
+    }
 }
 
-/// Count documents matching the given filters.
-pub fn count_matching(docs: &[Value], filters: &[Filter]) -> usize {
+/// Keep only `fields` of a document. A field the document lacks comes out `null`.
+fn project(doc: &Value, fields: &[String]) -> Value {
+    let kept = fields
+        .iter()
+        .map(|field| (field.clone(), field_value(doc, field).cloned().unwrap_or(Value::Null)))
+        .collect();
+    Value::Object(kept)
+}
+
+/// Value of a field. `address.city` reaches into nested objects, but a key
+/// literally named `address.city` takes precedence.
+pub fn field_value<'a>(doc: &'a Value, path: &str) -> Option<&'a Value> {
+    if let Some(value) = doc.get(path) {
+        return Some(value);
+    }
+    if !path.contains('.') {
+        return None;
+    }
+    path.split('.').try_fold(doc, |current, key| current.get(key))
+}
+
+/// Count documents matching all the given conditions.
+pub fn count_matching(docs: &[Value], conditions: &[Condition]) -> usize {
     docs.iter()
-        .filter(|doc| matches_filters(doc, filters))
+        .filter(|doc| matches_conditions(doc, conditions))
         .count()
 }
 
-/// Check if a document matches all filters.
-pub fn matches_filters(doc: &Value, filters: &[Filter]) -> bool {
-    filters.iter().all(|f| matches_filter(doc, f))
+/// Check if a document meets all the conditions.
+pub fn matches_conditions(doc: &Value, conditions: &[Condition]) -> bool {
+    conditions.iter().all(|condition| matches_condition(doc, condition))
+}
+
+/// Conditions are two-valued: `not` also keeps documents that lack the field.
+fn matches_condition(doc: &Value, condition: &Condition) -> bool {
+    match condition {
+        Condition::Compare(filter) => matches_filter(doc, filter),
+        Condition::And(items) => items.iter().all(|item| matches_condition(doc, item)),
+        Condition::Or(items) => items.iter().any(|item| matches_condition(doc, item)),
+        Condition::Not(inner) => !matches_condition(doc, inner),
+    }
 }
 
 /// Check if a document matches a single filter.
 fn matches_filter(doc: &Value, filter: &Filter) -> bool {
-    let field_val = doc.get(&filter.field);
+    let field_val = field_value(doc, &filter.field);
 
     match filter.op {
         Op::Eq => match field_val {
@@ -89,6 +121,14 @@ fn matches_filter(doc: &Value, filter: &Filter) -> bool {
                 haystack.contains(needle.as_str())
             }
             (Some(Value::Array(arr)), needle) => arr.iter().any(|v| values_equal(v, needle)),
+            _ => false,
+        },
+        Op::StartsWith => match (field_val, &filter.value) {
+            (Some(Value::String(text)), Value::String(prefix)) => text.starts_with(prefix.as_str()),
+            _ => false,
+        },
+        Op::EndsWith => match (field_val, &filter.value) {
+            (Some(Value::String(text)), Value::String(suffix)) => text.ends_with(suffix.as_str()),
             _ => false,
         },
         Op::Between => match (field_val, &filter.value) {
@@ -169,7 +209,7 @@ pub fn execute_join_query(
     }
 
     // 3. Apply filters AFTER all joins (filters can reference joined fields)
-    results.retain(|doc| matches_filters(doc, &spec.filters));
+    results.retain(|doc| matches_conditions(doc, &spec.filters));
 
     Ok(shape_results(results, spec))
 }
@@ -219,7 +259,7 @@ fn hash_join(
 
 /// Key a document joins on. As in SQL, a missing or null value joins nothing.
 fn join_key(doc: &Value, field: &str) -> Option<String> {
-    doc.get(field)
+    field_value(doc, field)
         .filter(|value| !value.is_null())
         .map(value_to_hash_key)
 }
@@ -279,7 +319,7 @@ fn execute_group_by(docs: &[Value], group_by: &GroupBy) -> Vec<Value> {
             .fields
             .iter()
             .map(|f| {
-                doc.get(f)
+                field_value(doc, f)
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "null".to_string())
             })
@@ -301,7 +341,7 @@ fn execute_group_by(docs: &[Value], group_by: &GroupBy) -> Vec<Value> {
         // Add group_by field values from the first doc in the group
         if let Some(first) = group_docs.first() {
             for field in &group_by.fields {
-                if let Some(val) = first.get(field) {
+                if let Some(val) = field_value(first, field) {
                     row.insert(field.clone(), val.clone());
                 }
             }
@@ -329,7 +369,7 @@ fn compute_aggregation(docs: &[Value], function: AggregateFunction, field: Optio
             let field = field.unwrap_or("");
             let sum: f64 = docs
                 .iter()
-                .filter_map(|d| d.get(field)?.as_f64())
+                .filter_map(|d| field_value(d, field)?.as_f64())
                 .sum();
             serde_json::Number::from_f64(sum)
                 .map(Value::Number)
@@ -339,7 +379,7 @@ fn compute_aggregation(docs: &[Value], function: AggregateFunction, field: Optio
             let field = field.unwrap_or("");
             let values: Vec<f64> = docs
                 .iter()
-                .filter_map(|d| d.get(field)?.as_f64())
+                .filter_map(|d| field_value(d, field)?.as_f64())
                 .collect();
             if values.is_empty() {
                 Value::Null
@@ -353,7 +393,7 @@ fn compute_aggregation(docs: &[Value], function: AggregateFunction, field: Optio
         AggregateFunction::Min => {
             let field = field.unwrap_or("");
             docs.iter()
-                .filter_map(|d| d.get(field))
+                .filter_map(|d| field_value(d, field))
                 .min_by(|a, b| compare_values(a, b).unwrap_or(std::cmp::Ordering::Equal))
                 .cloned()
                 .unwrap_or(Value::Null)
@@ -361,7 +401,7 @@ fn compute_aggregation(docs: &[Value], function: AggregateFunction, field: Optio
         AggregateFunction::Max => {
             let field = field.unwrap_or("");
             docs.iter()
-                .filter_map(|d| d.get(field))
+                .filter_map(|d| field_value(d, field))
                 .max_by(|a, b| compare_values(a, b).unwrap_or(std::cmp::Ordering::Equal))
                 .cloned()
                 .unwrap_or(Value::Null)
@@ -369,25 +409,189 @@ fn compute_aggregation(docs: &[Value], function: AggregateFunction, field: Optio
     }
 }
 
-/// Sort documents by a field in the specified direction.
-fn sort_documents(docs: &mut [Value], order_by: &OrderBy) {
-    let ascending = order_by.dir == SortDirection::Asc;
-
+/// Sort documents by the keys in order, the first one deciding unless it ties.
+/// A document lacking a field counts as its largest value.
+fn sort_documents(docs: &mut [Value], order_by: &[OrderBy]) {
     docs.sort_by(|a, b| {
-        let va = a.get(&order_by.field);
-        let vb = b.get(&order_by.field);
-
-        let ord = match (va, vb) {
-            (None, None) => std::cmp::Ordering::Equal,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (Some(va), Some(vb)) => compare_values(va, vb).unwrap_or(std::cmp::Ordering::Equal),
-        };
-
-        if ascending {
-            ord
-        } else {
-            ord.reverse()
-        }
+        order_by
+            .iter()
+            .map(|key| {
+                let ord = match (field_value(a, &key.field), field_value(b, &key.field)) {
+                    (None, None) => std::cmp::Ordering::Equal,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (Some(va), Some(vb)) => {
+                        compare_values(va, vb).unwrap_or(std::cmp::Ordering::Equal)
+                    }
+                };
+                if key.dir == SortDirection::Asc {
+                    ord
+                } else {
+                    ord.reverse()
+                }
+            })
+            .find(|ord| ord.is_ne())
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn people() -> Vec<Value> {
+        vec![
+            json!({"id": "1", "name": "Ana", "age": 30, "city": "Madrid", "address": {"city": "Madrid", "zip": "28001"}}),
+            json!({"id": "2", "name": "Beto", "age": 25, "city": "Lima", "address": {"city": "Lima"}}),
+            json!({"id": "3", "name": "Anabel", "age": 30, "city": "Madrid"}),
+            json!({"id": "4", "name": "Carla", "age": 41, "city": "Quito", "address": {"city": "Quito", "zip": "170"}}),
+        ]
+    }
+
+    fn run(spec: Value) -> Vec<Value> {
+        let spec = QuerySpec::from_json(&spec.to_string()).unwrap();
+        execute_query(&people(), &spec).unwrap()
+    }
+
+    fn ids(rows: &[Value]) -> Vec<&str> {
+        rows.iter().map(|row| row["id"].as_str().unwrap()).collect()
+    }
+
+    fn compare(field: &str, op: &str, value: Value) -> Value {
+        json!({"field": field, "op": op, "value": value})
+    }
+
+    #[test]
+    fn or_keeps_documents_meeting_any_condition() {
+        let rows = run(json!({"collection": "p", "filters": [{"or": [
+            compare("city", "=", json!("Lima")),
+            compare("age", ">", json!(40)),
+        ]}]}));
+
+        assert_eq!(ids(&rows), ["2", "4"]);
+    }
+
+    #[test]
+    fn and_not_and_listed_filters_combine() {
+        let rows = run(json!({"collection": "p", "filters": [
+            compare("city", "=", json!("Madrid")),
+            {"not": compare("name", "=", json!("Ana"))},
+        ]}));
+        assert_eq!(ids(&rows), ["3"]);
+
+        let rows = run(json!({"collection": "p", "filters": [{"or": [
+            {"and": [compare("city", "=", json!("Madrid")), compare("age", ">=", json!(30))]},
+            compare("city", "=", json!("Quito")),
+        ]}]}));
+        assert_eq!(ids(&rows), ["1", "3", "4"]);
+    }
+
+    #[test]
+    fn not_also_keeps_documents_without_the_field() {
+        let rows = run(json!({"collection": "p", "filters": [{"not": compare("address.zip", "=", json!("28001"))}]}));
+
+        assert_eq!(ids(&rows), ["2", "3", "4"]);
+    }
+
+    #[test]
+    fn nested_fields_are_reached_by_path() {
+        let rows = run(json!({"collection": "p", "filters": [compare("address.city", "=", json!("Lima"))]}));
+        assert_eq!(ids(&rows), ["2"]);
+
+        // Missing values count as the largest: last ascending, first descending
+        let rows = run(json!({"collection": "p", "order_by": {"field": "address.zip"}}));
+        assert_eq!(ids(&rows), ["4", "1", "2", "3"]);
+        let rows = run(json!({"collection": "p", "order_by": {"field": "address.zip", "dir": "desc"}}));
+        assert_eq!(ids(&rows), ["2", "3", "1", "4"]);
+    }
+
+    #[test]
+    fn a_key_with_a_dot_wins_over_the_path() {
+        let doc = json!({"a.b": 1, "a": {"b": 2}});
+
+        assert_eq!(field_value(&doc, "a.b"), Some(&json!(1)));
+        assert_eq!(field_value(&doc, "a"), Some(&json!({"b": 2})));
+        assert_eq!(field_value(&doc, "a.c"), None);
+        assert_eq!(field_value(&json!({"a": 1}), "a.b"), None);
+    }
+
+    #[test]
+    fn select_keeps_only_the_chosen_fields() {
+        let rows = run(json!({"collection": "p", "select": ["name", "address.zip"], "filters": [compare("age", "=", json!(30))]}));
+
+        assert_eq!(
+            rows,
+            [
+                json!({"name": "Ana", "address.zip": "28001"}),
+                json!({"name": "Anabel", "address.zip": null}),
+            ]
+        );
+    }
+
+    #[test]
+    fn select_applies_after_sorting_and_paging() {
+        let rows = run(json!({"collection": "p", "select": ["name"], "order_by": {"field": "age", "dir": "desc"}, "offset": 1, "limit": 2}));
+
+        assert_eq!(rows, [json!({"name": "Ana"}), json!({"name": "Anabel"})]);
+    }
+
+    #[test]
+    fn select_works_on_joined_fields() {
+        let users = vec![json!({"id": "u1", "name": "Ana"}), json!({"id": "u2", "name": "Beto"})];
+        let orders = [json!({"user": "u1", "total": 5}), json!({"user": "u1", "total": 9})];
+        let spec = QuerySpec::from_json(
+            &json!({
+                "collection": "users",
+                "joins": [{"collection": "orders", "left_field": "id", "right_field": "user"}],
+                "select": ["name", "orders_total"],
+                "order_by": {"field": "orders_total", "dir": "desc"},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let collections = HashMap::from([("orders", &orders[..])]);
+
+        let rows = execute_join_query(&users, &spec.joins, &collections, &spec).unwrap();
+
+        assert_eq!(
+            rows,
+            [json!({"name": "Ana", "orders_total": 9}), json!({"name": "Ana", "orders_total": 5})]
+        );
+    }
+
+    #[test]
+    fn several_sort_keys_break_ties_in_order() {
+        let rows = run(json!({"collection": "p", "order_by": [
+            {"field": "age", "dir": "desc"},
+            {"field": "name", "dir": "desc"},
+        ]}));
+
+        assert_eq!(ids(&rows), ["4", "3", "1", "2"]);
+    }
+
+    #[test]
+    fn text_can_be_matched_by_its_start_or_end() {
+        let starts = run(json!({"collection": "p", "filters": [compare("name", "starts_with", json!("Ana"))]}));
+        let ends = run(json!({"collection": "p", "filters": [compare("name", "ends_with", json!("a"))]}));
+        let not_text = run(json!({"collection": "p", "filters": [compare("age", "starts_with", json!("3"))]}));
+
+        assert_eq!(ids(&starts), ["1", "3"]);
+        assert_eq!(ids(&ends), ["1", "4"]);
+        assert!(not_text.is_empty());
+    }
+
+    #[test]
+    fn grouping_and_aggregating_reach_nested_fields() {
+        let rows = run(json!({"collection": "p", "group_by": {"fields": ["address.city"], "aggregations": [
+            {"function": "sum", "field": "age", "alias": "years"},
+        ]}}));
+
+        let by_city: Vec<(Option<&str>, i64)> = rows
+            .iter()
+            .map(|row| (row["address.city"].as_str(), row["years"].as_f64().unwrap() as i64))
+            .collect();
+        assert_eq!(by_city, [(Some("Madrid"), 30), (Some("Lima"), 25), (None, 30), (Some("Quito"), 41)]);
+    }
 }

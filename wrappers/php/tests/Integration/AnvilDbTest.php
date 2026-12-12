@@ -146,6 +146,24 @@ class AnvilDbTest extends TestCase
         $this->assertContains('Cherry', $names);
     }
 
+    public function testWhereReachesNestedFieldsAndMatchesTextEnds(): void
+    {
+        $this->db->createCollection('places');
+        $collection = $this->db->collection('places');
+        $collection->insert(['name' => 'Alpha', 'address' => ['city' => 'Madrid']]);
+        $collection->insert(['name' => 'Beta', 'address' => ['city' => 'Lima']]);
+        $collection->insert(['name' => 'Alfa', 'address' => ['city' => 'Quito']]);
+
+        $inLima = $collection->where('address.city', '=', 'Lima')->get();
+        $this->assertSame(['Beta'], array_column($inLima, 'name'));
+
+        $startsWithAl = $collection->where('name', 'starts_with', 'Al')->orderBy('name')->get();
+        $this->assertSame(['Alfa', 'Alpha'], array_column($startsWithAl, 'name'));
+
+        $endsWithA = $collection->where('name', 'ends_with', 'a')->get();
+        $this->assertCount(3, $endsWithA);
+    }
+
     public function testWhereEqualsFilter(): void
     {
         $this->db->createCollection('products');

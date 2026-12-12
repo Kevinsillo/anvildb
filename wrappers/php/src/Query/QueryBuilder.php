@@ -38,9 +38,11 @@ class QueryBuilder
      * @param string $field    Field name (supports dot notation for nested fields)
      * @param string $operator Comparison operator. Supported values:
      *                         `'='`, `'!='`, `'>'`, `'<'`, `'>='`, `'<='`,
-     *                         `'contains'`, `'between'`, `'in'`, `'not_in'`
+     *                         `'contains'`, `'starts_with'`, `'ends_with'`, `'between'`,
+     *                         `'in'`, `'not_in'`
      * @param mixed  $value    Value to compare against. Type depends on operator:
      *                         - Scalar for `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`
+     *                         - String for `starts_with`, `ends_with`
      *                         - `[min, max]` array for `between`
      *                         - `array` for `in`, `not_in`
      *

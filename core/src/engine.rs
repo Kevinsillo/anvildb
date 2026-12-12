@@ -11,7 +11,7 @@ use crate::error::{DbError, DbResult};
 use crate::index::hash_index::HashIndex;
 use crate::index::range_index::RangeIndex;
 use crate::index::unique_index::UniqueIndex;
-use crate::query::builder::{self, Filter, Op, QuerySpec};
+use crate::query::builder::{self, Condition, Filter, Op, QuerySpec};
 use crate::query::engine as qe;
 use crate::storage::{codec, file_storage, rekey};
 use crate::storage::lock::DbLock;
@@ -419,14 +419,16 @@ impl Engine {
     pub fn upsert(&self, collection: &str, match_json: &str, doc_json: &str) -> DbResult<Value> {
         let criteria = parse_document(match_json)?;
         let doc = parse_document(doc_json)?;
-        let filters: Vec<Filter> = criteria
+        let filters: Vec<Condition> = criteria
             .as_object()
             .into_iter()
             .flatten()
-            .map(|(field, value)| Filter {
-                field: field.clone(),
-                op: Op::Eq,
-                value: value.clone(),
+            .map(|(field, value)| {
+                Condition::Compare(Filter {
+                    field: field.clone(),
+                    op: Op::Eq,
+                    value: value.clone(),
+                })
             })
             .collect();
         if filters.is_empty() {
@@ -438,7 +440,7 @@ impl Engine {
                 .documents
                 .iter()
                 .enumerate()
-                .filter(|(_, existing)| qe::matches_filters(existing, &filters));
+                .filter(|(_, existing)| qe::matches_conditions(existing, &filters));
             let first = matches.next();
             if matches.next().is_some() {
                 return Err(DbError::InvalidQuery("upsert matched more than one document".into()));
@@ -493,7 +495,7 @@ impl Engine {
                 .documents
                 .iter()
                 .enumerate()
-                .filter(|(_, doc)| qe::matches_filters(doc, &filters))
+                .filter(|(_, doc)| qe::matches_conditions(doc, &filters))
                 .map(|(pos, doc)| {
                     let mut merged = doc.clone();
                     merge(&mut merged, &updates, false);
@@ -519,7 +521,7 @@ impl Engine {
 
         self.store.write(collection, |col| {
             let before = col.documents.len();
-            col.documents.retain(|doc| !qe::matches_filters(doc, &filters));
+            col.documents.retain(|doc| !qe::matches_conditions(doc, &filters));
             let count = before - col.documents.len();
             if count > 0 {
                 col.rebuild_all_indexes()?;
@@ -1104,6 +1106,27 @@ mod tests {
 
         assert_eq!(groups(""), ["x", "y", "z"]);
         assert_eq!(groups(r#","order_by":{"field":"t","dir":"desc"},"offset":1,"limit":1"#), ["z"]);
+    }
+
+    #[test]
+    fn counting_updating_and_deleting_accept_or_and_not() {
+        let dir = Dir::new("conditions");
+        let engine = dir.open();
+        engine.create_collection("c").unwrap();
+        engine
+            .bulk_insert("c", r#"[{"id":"1","n":1},{"id":"2","n":2},{"id":"3","n":3},{"id":"4","n":4}]"#)
+            .unwrap();
+        let ends = r#"{"or":[{"field":"n","op":"=","value":1},{"field":"n","op":"=","value":4}]}"#;
+
+        assert_eq!(engine.count("c", ends).unwrap(), 2);
+        assert_eq!(engine.count("c", &format!(r#"{{"not":{ends}}}"#)).unwrap(), 2);
+        assert_eq!(engine.update_where("c", ends, r#"{"edge":true}"#).unwrap(), 2);
+        assert_eq!(engine.count("c", r#"{"field":"edge","op":"=","value":true}"#).unwrap(), 2);
+        assert_eq!(engine.delete_where("c", ends).unwrap(), 2);
+        assert_eq!(engine.query(r#"{"collection":"c","select":["id"]}"#).unwrap(), [
+            serde_json::json!({"id": "2"}),
+            serde_json::json!({"id": "3"}),
+        ]);
     }
 
     // -- Changing the encryption --

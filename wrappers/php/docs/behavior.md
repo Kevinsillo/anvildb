@@ -44,7 +44,8 @@ What AnvilDB does and does not do.
 - Joins match nothing on a `null` or missing field, as in SQL.
 - With `groupBy`, sorting, `limit` and `offset` apply to the groups, which otherwise come in order of first appearance.
 - `<`, `>`, `between` compare number with number or string with string. Dates stored as ISO 8601 text (`2026-01-31T09:00:00`) therefore compare correctly.
-- Filters apply to top-level fields only; there is no syntax for nested fields. `contains` also checks whether an array holds a value.
+- Fields may be nested paths, `where('address.city', '=', 'Lima')`. A key literally named `address.city` takes precedence. `contains` also checks whether an array holds a value.
+- `starts_with` and `ends_with` match the beginning or end of a string.
 
 ## Schema and indexes
 
