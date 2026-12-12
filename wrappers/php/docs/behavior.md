@@ -19,7 +19,6 @@ What AnvilDB does and does not do.
 - Indexes enforce uniqueness but do not speed up queries: queries scan the collection.
 - Each write rewrites the whole collection file.
 - Collections are held entirely in memory. There is no hard size limit.
-- No command-line tool to inspect a database (see [Storage](#storage)).
 
 ## Collections and documents
 
@@ -102,7 +101,7 @@ CSV has no types, so a round trip is not exact:
 | `indexes/` | Index snapshots, not read back. Removed when encryption changes |
 | `.lock` | Write lock, always empty |
 
-To inspect an unencrypted collection without PHP:
+To inspect a database without PHP, use the [`anvildb` shell](https://github.com/Kevinsillo/anvildb/blob/main/docs/cli.md) (`lib/<platform>/anvildb data`). To read a single unencrypted collection file by hand:
 
 ```bash
 python3 -c "import zlib,sys; print(zlib.decompress(open(sys.argv[1],'rb').read(), -15).decode())" data/collections/users.anvil
