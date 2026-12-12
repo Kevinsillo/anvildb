@@ -10,12 +10,23 @@ use crate::query::builder::{
 
 /// Execute a query against a set of documents.
 pub fn execute_query(docs: &[Value], spec: &QuerySpec) -> DbResult<Vec<Value>> {
-    let matching = docs
-        .iter()
-        .filter(|doc| matches_conditions(doc, &spec.filters))
-        .cloned()
-        .collect();
-    Ok(shape_results(matching, spec))
+    let matching = docs.iter().filter(|doc| matches_conditions(doc, &spec.filters));
+    if let (true, Some(limit)) = (keeps_document_order(spec), spec.limit) {
+        // Nothing reorders or merges the rows, so the page is the first matches:
+        // stop at the end of it and copy only what is returned.
+        let page = matching.skip(spec.offset.unwrap_or(0)).take(limit).cloned().collect();
+        return Ok(select_fields(page, spec));
+    }
+    Ok(shape_results(matching.cloned().collect(), spec))
+}
+
+/// The result is the matching documents as they are stored, without sorting,
+/// grouping, aggregating or removing repeated rows.
+fn keeps_document_order(spec: &QuerySpec) -> bool {
+    spec.order_by.is_empty()
+        && !spec.distinct
+        && spec.group_by.is_none()
+        && spec.aggregate.is_empty()
 }
 
 /// Turn the matching rows into the result: aggregate or group them, sort and
@@ -551,6 +562,34 @@ mod tests {
         assert_eq!(run(json!({"not": compare("zip", "exists", json!(true))})), ["3", "4"]);
         // `= null` cannot tell them apart; `exists` can.
         assert_eq!(run(compare("zip", "=", json!(null))), ["2", "3", "4"]);
+    }
+
+    #[test]
+    fn a_limit_without_sorting_gives_what_the_full_pipeline_would() {
+        let docs = people();
+        for select in [None, Some(json!(["name"]))] {
+            for offset in [None, Some(0), Some(1), Some(3), Some(9)] {
+                for limit in [0, 1, 2, 3, 10] {
+                    let mut spec = json!({"collection": "p", "limit": limit,
+                        "filters": [compare("age", ">=", json!(30))]});
+                    if let Some(select) = &select {
+                        spec["select"] = select.clone();
+                    }
+                    if let Some(offset) = offset {
+                        spec["offset"] = json!(offset);
+                    }
+                    let spec = QuerySpec::from_json(&spec.to_string()).unwrap();
+
+                    let every_match = docs.iter().filter(|doc| matches_conditions(doc, &spec.filters)).cloned().collect();
+
+                    assert_eq!(
+                        execute_query(&docs, &spec).unwrap(),
+                        shape_results(every_match, &spec),
+                        "select {select:?}, offset {offset:?}, limit {limit}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

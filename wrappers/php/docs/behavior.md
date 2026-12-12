@@ -53,6 +53,7 @@ Bulk operations write the file once: load large amounts with `bulkInsert()`.
 - An unknown operator, sort direction, join type or aggregation function throws.
 - Joins match nothing on a `null` or missing field, as in SQL.
 - With `groupBy`, sorting, `limit` and `offset` apply to the groups, which otherwise come in order of first appearance.
+- A query with `limit` and no `orderBy` stops reading as soon as it has the page, so `limit(1)` returns at the first match. If few documents match it still reads the whole collection, and any sort, grouping or `distinct` has to read every match first.
 - `<`, `>`, `between` compare number with number or string with string. Dates stored as ISO 8601 text (`2026-01-31T09:00:00`) therefore compare correctly.
 - Fields may be nested paths, `where('address.city', '=', 'Lima')`. A key literally named `address.city` takes precedence. `contains` also checks whether an array holds a value.
 - `starts_with` and `ends_with` match the beginning or end of a string.
