@@ -83,6 +83,18 @@ Compression and atomic writes are always on; these runs use no encryption, schem
 
 Full benchmark history: [BENCHMARKS.md](BENCHMARKS.md)
 
+## Scale and limits
+
+AnvilDB suits prototypes and small projects: collections of up to some tens of thousands of documents, with a few writers. Each write rewrites the whole collection file, queries scan the collection, and every collection you use lives in memory. Cost grows in proportion to the number of documents:
+
+| Documents | File | Single insert | Filter query | Open and count | Engine memory |
+|---:|---:|---:|---:|---:|---:|
+| 10,000 | 0.3 MB | 20ms | 3.6ms | 6ms | — |
+| 100,000 | 3.4 MB | 212ms | 43ms | 55ms | ~105 MB |
+| 1,000,000 | 33.9 MB | 2.0s | 510ms | 650ms | ~1 GB |
+
+Same machine and documents as the benchmark above, with compression and no encryption. Bulk operations write the file once, so load large amounts with `bulkInsert()`. There are no transactions across collections. See [Behavior and limitations](wrappers/php/docs/behavior.md#limitations).
+
 ## Project Structure
 
 ```
