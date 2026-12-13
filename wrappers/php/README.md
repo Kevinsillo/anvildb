@@ -18,6 +18,13 @@
 
 ## Installation
 
+```bash
+composer require kevinsillo/anvildb
+```
+
+<details>
+<summary>Install from the GitHub repository instead</summary>
+
 Add the repository and require the package in your `composer.json`:
 
 ```json
@@ -29,7 +36,7 @@ Add the repository and require the package in your `composer.json`:
         }
     ],
     "require": {
-        "kevinsillo/anvildb": "^0.8"
+        "kevinsillo/anvildb": "^0.12"
     }
 }
 ```
@@ -39,6 +46,8 @@ Then run:
 ```bash
 composer update
 ```
+
+</details>
 
 The package includes precompiled binaries for Linux (x86_64, aarch64), macOS (x86_64, aarch64) and Windows (x86_64). No Rust toolchain needed.
 

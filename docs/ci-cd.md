@@ -109,14 +109,14 @@ Read-only repo (kevinsillo/anvildb-php)
     │  + precompiled binaries from GitHub Release
     │
     ▼
-GitHub tags (Composer reads them with a `vcs` repository)
+Packagist (a GitHub webhook publishes each new tag)
 ```
 
 ### Wrapper repositories
 
 | Wrapper | Repository | Package Manager |
 |---------|-----------|-----------------|
-| PHP | [kevinsillo/anvildb-php](https://github.com/kevinsillo/anvildb-php) | Composer (`vcs` repository) |
+| PHP | [kevinsillo/anvildb-php](https://github.com/kevinsillo/anvildb-php) | [Packagist](https://packagist.org/packages/kevinsillo/anvildb) (`composer require kevinsillo/anvildb`) |
 
 ### Adding a new wrapper
 
