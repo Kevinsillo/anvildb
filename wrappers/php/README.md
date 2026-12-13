@@ -2,6 +2,15 @@
   <img src="docs/logotipo.png" alt="AnvilDB" width="648">
 </p>
 
+<p align="center">
+  <a href="https://packagist.org/packages/kevinsillo/anvildb"><img src="https://img.shields.io/packagist/v/kevinsillo/anvildb.svg?label=Packagist" alt="Packagist version"></a>
+  <a href="https://packagist.org/packages/kevinsillo/anvildb/stats"><img src="https://img.shields.io/packagist/dt/kevinsillo/anvildb.svg?label=Downloads" alt="Downloads"></a>
+  <a href="https://www.php.net/"><img src="https://img.shields.io/badge/PHP-%3E%3D%208.1-8892BF.svg" alt="PHP >= 8.1"></a>
+  <a href="LICENCE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://github.com/Kevinsillo/anvildb/actions/workflows/tests.yml"><img src="https://github.com/Kevinsillo/anvildb/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/Kevinsillo/anvildb/actions/workflows/miri.yml"><img src="https://github.com/Kevinsillo/anvildb/actions/workflows/miri.yml/badge.svg" alt="Miri (memory safety)"></a>
+</p>
+
 <p align="center"><strong>High-performance embedded JSON database for PHP.</strong></p>
 
 <p align="center">Zero external dependencies. No extensions required. Safe with several processes.</p>

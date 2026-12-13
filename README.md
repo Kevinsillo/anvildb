@@ -7,6 +7,9 @@
   <a href="https://www.php.net/"><img src="https://img.shields.io/badge/PHP-%3E%3D%208.1-8892BF.svg" alt="PHP Version"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-stable-orange.svg" alt="Rust"></a>
   <a href="https://github.com/Kevinsillo/anvildb/actions/workflows/tests.yml"><img src="https://github.com/Kevinsillo/anvildb/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/Kevinsillo/anvildb/actions/workflows/miri.yml"><img src="https://github.com/Kevinsillo/anvildb/actions/workflows/miri.yml/badge.svg" alt="Miri (memory safety)"></a>
+  <a href="https://github.com/Kevinsillo/anvildb/releases/latest"><img src="https://img.shields.io/github/v/release/Kevinsillo/anvildb.svg?label=Release" alt="Latest release"></a>
+  <a href="https://packagist.org/packages/kevinsillo/anvildb"><img src="https://img.shields.io/packagist/v/kevinsillo/anvildb.svg?label=Packagist" alt="Packagist version"></a>
 </p>
 
 <p align="center"><strong>Embedded JSON document database powered by a Rust core, with language wrappers via FFI or subprocess.</strong></p>
